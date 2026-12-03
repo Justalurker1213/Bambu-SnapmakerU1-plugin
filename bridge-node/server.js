@@ -549,8 +549,8 @@ app.get("/snapmaker.png", (req, res) => {
   res.status(404).send("Not found");
 });
 
-// G-code Convert panel assets
-for (const asset of ["gcvt.js", "gcvt.css"]) {
+// WebUI panel assets
+for (const asset of ["gcvt.js", "gcvt.css", "device_extras.js"]) {
   app.get(`/${asset}`, (req, res) => {
     const p = path.join(WEB_DIR, asset);
     if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: "allow" });
@@ -1325,7 +1325,13 @@ async function proxyToMoonraker(req, res, targetPath) {
 }
 
 // ─── Spoolman Endpoints ───
-// JSON over same-origin fetch (used by /spoolman). Writes are POST-only.
+// JSONP (GET .js) like the rest of the WebUI API: BambuStudio's WebView blocks
+// fetch/XHR but allows <script> loads. Cross-site use is blocked by requestGuard.
+
+function spoolmanJsonp(req, res, obj) {
+  res.type("application/javascript");
+  res.send(`${req.query.cb || "callback"}(${JSON.stringify(obj)});`);
+}
 
 app.get("/spoolman", (req, res) => {
   const p = path.join(WEB_DIR, "spoolman.html");
@@ -1333,66 +1339,69 @@ app.get("/spoolman", (req, res) => {
   res.status(404).send("spoolman.html not found — re-run the installer");
 });
 
-app.get("/api/bridge/spoolman/status", (req, res) => {
-  res.json(spoolTracker.status());
+app.get("/api/bridge/spoolman/status.js", (req, res) => {
+  spoolmanJsonp(req, res, spoolTracker.status());
 });
 
-app.post("/api/bridge/spoolman/config", (req, res) => {
-  const body = req.body || {};
+// ?url=&enabled=1&autoTrack=1&force=0 (each optional)
+app.get("/api/bridge/spoolman/config.js", (req, res) => {
+  const q = req.query;
   const cfg = spoolTracker.config();
-  if (body.url !== undefined) {
-    const url = String(body.url).trim().replace(/\/+$/, "");
-    if (url && !/^https?:\/\//i.test(url)) return res.status(400).json({ error: "URL must start with http:// or https://" });
+  if (q.url !== undefined) {
+    const url = String(q.url).trim().replace(/\/+$/, "");
+    if (url && !/^https?:\/\//i.test(url)) return spoolmanJsonp(req, res, { error: "URL must start with http:// or https://" });
     cfg.url = url;
   }
-  if (body.enabled !== undefined) cfg.enabled = !!body.enabled;
-  if (body.autoTrack !== undefined) cfg.autoTrack = !!body.autoTrack;
-  if (body.force !== undefined) cfg.force = !!body.force;
+  const flag = (v) => v === "1" || v === "true";
+  if (q.enabled !== undefined) cfg.enabled = flag(q.enabled);
+  if (q.autoTrack !== undefined) cfg.autoTrack = flag(q.autoTrack);
+  if (q.force !== undefined) cfg.force = flag(q.force);
   saveConfig();
   if (cfg.enabled) spoolTracker.start();
   else spoolTracker.stop();
   log("INFO", `Spoolman config saved: enabled=${cfg.enabled} url=${cfg.url}`);
-  res.json(spoolTracker.status());
+  spoolmanJsonp(req, res, spoolTracker.status());
 });
 
-app.post("/api/bridge/spoolman/assign", (req, res) => {
-  const body = req.body || {};
-  const tool = Number(body.tool);
-  if (!Number.isInteger(tool) || tool < 0 || tool > 15) return res.status(400).json({ error: "tool must be 0-15" });
+// ?tool=0-15&spool_id=<id or empty to clear>
+app.get("/api/bridge/spoolman/assign.js", (req, res) => {
+  const tool = Number(req.query.tool);
+  if (!Number.isInteger(tool) || tool < 0 || tool > 15) return spoolmanJsonp(req, res, { error: "tool must be 0-15" });
+  const raw = req.query.spool_id;
+  const id = raw === undefined || raw === "" ? null : Number(raw);
+  if (id !== null && !(Number.isInteger(id) && id > 0)) return spoolmanJsonp(req, res, { error: "spool_id must be a positive integer" });
   const cfg = spoolTracker.config();
   cfg.tools = { ...(cfg.tools || {}) };
-  const id = body.spool_id === null || body.spool_id === "" ? null : Number(body.spool_id);
-  if (id !== null && !(Number.isInteger(id) && id > 0)) return res.status(400).json({ error: "spool_id must be a positive integer or null" });
   if (id === null) delete cfg.tools[tool];
   else cfg.tools[tool] = id;
   saveConfig();
   log("INFO", `Spoolman: toolhead ${tool + 1} → ${id === null ? "none" : `spool #${id}`}`);
-  res.json(spoolTracker.status());
+  spoolmanJsonp(req, res, spoolTracker.status());
 });
 
-app.get("/api/bridge/spoolman/spools", async (req, res) => {
+app.get("/api/bridge/spoolman/spools.js", async (req, res) => {
   try {
     const spools = await spoolTracker.client().listSpools();
-    res.json({ spools: (spools || []).map(spoolman.summarizeSpool) });
+    spoolmanJsonp(req, res, { spools: (spools || []).map(spoolman.summarizeSpool) });
   } catch (e) {
-    res.status(502).json({ error: e.message });
+    spoolmanJsonp(req, res, { error: e.message });
   }
 });
 
-app.get("/api/bridge/spoolman/test", async (req, res) => {
+app.get("/api/bridge/spoolman/test.js", async (req, res) => {
   try {
     const url = req.query.url ? String(req.query.url).trim() : spoolTracker.config().url;
     const info = await new spoolman.SpoolmanClient(url).info();
-    res.json({ ok: true, version: info && info.version });
+    spoolmanJsonp(req, res, { ok: true, version: info && info.version });
   } catch (e) {
-    res.json({ ok: false, error: e.message });
+    spoolmanJsonp(req, res, { ok: false, error: e.message });
   }
 });
 
-app.post("/api/bridge/spoolman/clear_job", (req, res) => {
+app.get("/api/bridge/spoolman/clear_job.js", (req, res) => {
   spoolTracker.state.job = null;
   spoolTracker._save();
-  res.json(spoolTracker.status());
+  spoolmanJsonp(req, res, spoolTracker.status());
 });
 
 // ─── G-code Convert Endpoints (BambuStudio → OrcaSlicer layout, gcode_convert.js) ───

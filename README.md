@@ -281,6 +281,12 @@ Note: direct-connection mode requires the Windows Firewall to allow node.exe inb
 | Filament info | ✅ Type + color | ❌ |
 | Speed adjustment | ✅ 5 levels | ✅ Full control |
 | Z-axis control | ✅ Up/down + home | ✅ |
+| Per-axis homing | ✅ X / Y / Z (same G-code as Snapmaker Orca) | ✅ |
+| Pick up / park toolhead | ✅ `T<n> A0` / `PARK_EXTRUDER<n>` | ❌ |
+| Extrude / retract | ✅ 10 mm on the active toolhead, cold-extrude guard | ✅ |
+| Edit toolhead filament | ✅ Type, subtype, brand, color (`SET_PRINT_FILAMENT_CONFIG`, for non-RFID spools) — click a filament slot | ❌ |
+| Print history | ✅ Status, duration, filament used; click to reprint | ✅ |
+| Printer errors | ✅ Banner from the printer's exception list | ❌ |
 | Print control | ✅ Start/pause/resume/cancel | ✅ Full Klipper |
 | Debug logs | ✅ Debug panel | ❌ |
 | Spoolman filament tracking | ✅ Per-toolhead usage recorded when a print ends | ✅ (only if Moonraker has `[spoolman]`) |

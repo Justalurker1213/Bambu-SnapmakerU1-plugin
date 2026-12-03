@@ -384,6 +384,19 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <button class="z-btn" onclick="move('Z',-1)">&#9660; Z</button>
 </div>
 <div style="font-size:12px;color:var(--text3);margin-top:4px" data-i18n="heatbed_label">Heatbed</div>
+<div class="dx-home-row">
+<button class="tbtn" onclick="homeAxis('X')" title="Home X">&#8962; X</button>
+<button class="tbtn" onclick="homeAxis('Y')" title="Home Y">&#8962; Y</button>
+<button class="tbtn" onclick="homeAxis('Z')" title="Home Z">&#8962; Z</button>
+</div>
+<div class="dx-tool" id="dxTool">
+<div class="dx-tool-title"><span id="dxToolName">Toolhead 1</span> <span class="dx-tool-state" id="dxToolState">--</span></div>
+<button class="tbtn" id="dxPickBtn" onclick="togglePickPark()">Pick up</button>
+<div class="dx-extrude">
+<button class="tbtn" onclick="extrudeFilament(-1)" title="Retract 10 mm">&#8593; Retract</button>
+<button class="tbtn" onclick="extrudeFilament(1)" title="Extrude 10 mm">&#8595; Extrude</button>
+</div>
+</div>
 </div>
 </div>
 </div>
@@ -395,6 +408,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <span data-i18n="print_job">Print Job</span>
 <span class="spacer"></span>
 <button class="icon-btn" onclick="switchJobTab(0)" id="jobTabBtn0" title="Status"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg></button>
+<button class="icon-btn" onclick="switchJobTab(2)" id="jobTabBtn2" title="History"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 106 5.3L3 8"/><polyline points="12 7 12 12 15 14"/></svg></button>
 <button class="icon-btn" onclick="switchJobTab(1)" id="jobTabBtn1" title="Files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z"/></svg></button>
 </div>
 <div class="panel-body">
@@ -416,6 +430,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <button class="danger" id="btnCancel" onclick="cancelPrint()" style="display:none" data-i18n="stop">&#9632; Stop</button>
 </div>
 </div>
+<div id="jobHistory" style="display:none"><div class="file-list" id="historyList"></div></div>
 <div id="jobFiles" style="display:none">
 <div class="file-list" id="fileList"><div style="color:var(--text3);font-size:15px;padding:20px;text-align:center">Loading files...</div></div>
 </div>
@@ -766,9 +781,10 @@ function camFrameOk(){camErrCount=0;}
 function camFrameErr(){camErrCount++;if(camErrCount>=5){if(camPollId){clearInterval(camPollId);camPollId=null;}camOn=false;showCamErr(t('cam_unavail'),'');}}
 function showCamErr(msg,hint){$('camPlay').style.display='none';$('camOffText').style.display='none';$('camErr').style.display='block';$('camErrMsg').textContent=msg;$('camErrHint').textContent=hint;}
 
-function selTool(i,el){selToolIdx=i;document.querySelectorAll('.temp-item').forEach(function(t){t.classList.remove('active')});$('tItem'+i).classList.add('active');if(el){el.parentElement.querySelectorAll('.tool-tab').forEach(function(t){t.classList.remove('active')});el.classList.add('active');}}
+function selTool(i,el){selToolIdx=i;setTimeout(function(){if(typeof updToolheadPanel==='function')updToolheadPanel();},0);document.querySelectorAll('.temp-item').forEach(function(t){t.classList.remove('active')});$('tItem'+i).classList.add('active');if(el){el.parentElement.querySelectorAll('.tool-tab').forEach(function(t){t.classList.remove('active')});el.classList.add('active');}}
 function setStep(v,el){step=v;if(el){el.parentElement.querySelectorAll('.step-tab').forEach(function(t){t.classList.remove('active')});el.classList.add('active');}}
-function move(a,d){gcode('G91\nG1 '+a+(step*d).toFixed(1)+' F6000\nG90');}
+// Same speeds as Snapmaker Orca's device panel: XY F3600, Z F1800
+function move(a,d){gcode('G91\nG1 '+a+(step*d).toFixed(1)+(a==='Z'?' F1800':' F3600')+'\nG90');}
 function homeAll(){gcode('G28');}
 function setToolTemp(i){var v=parseInt($('t'+i+'Set').value);if(isNaN(v))return;rpcCall("printer.control.extruder_temp",{temp:v,index:i});}
 function setBedTemp(){var v=parseInt($('bedSet').value);if(isNaN(v))return;rpcCall("printer.control.bed_temp",{temp:v});}
@@ -801,9 +817,12 @@ function gcode(c){if(ws&&ws.readyState===1){ws.send(JSON.stringify({jsonrpc:"2.0
 function switchJobTab(i){
 $('jobStatus').style.display=i===0?'block':'none';
 $('jobFiles').style.display=i===1?'block':'none';
+$('jobHistory').style.display=i===2?'block':'none';
 $('jobTabBtn0').style.color=i===0?'var(--primary)':'var(--text3)';
 $('jobTabBtn1').style.color=i===1?'var(--primary)':'var(--text3)';
+$('jobTabBtn2').style.color=i===2?'var(--primary)':'var(--text3)';
 if(i===1)loadFiles();
+if(i===2&&typeof loadHistory==='function')loadHistory();
 }
 
 function loadFiles(){
@@ -1116,7 +1135,7 @@ var script='SDCARD_PRINT_FILE FILENAME="'+path+'"';
 if(gcode(script))switchJobTab(0);
 }
 
-function selFil(i){}
+function selFil(i){if(typeof openFilamentEditor==='function')openFilamentEditor(i);}
 function refreshCtrl(){queryStatus();}
 function queryStatus(){
 bridgeGET('/printer/objects/query?extruder&extruder1&extruder2&extruder3&heater_bed&fan&fan_generic+cavity_fan&gcode_move&print_stats&display_status&filament_feed+left&filament_feed+right&led+cavity_led&virtual_sdcard&motion_report&idle_timeout&machine_state_manager',function(d){
@@ -1200,15 +1219,17 @@ var devSt=getDeviceStatus();
 $('jobStatusBadge').className='job-status-badge '+devSt.cls;
 $('jobStatusText').textContent=t(devSt.key);
 updFil();
+if(typeof updToolheadPanel==='function')updToolheadPanel();
 }
 
-var filTypes=[],filColors=[],filSubTypes=[];
+var filTypes=[],filColors=[],filSubTypes=[],filVendors=[];
 function loadFilamentInfo(){
 bridgeGET('/server/files/config/snapmaker/print_task.json',function(d){
 if(!d)return;
 filTypes=d.filament_type||[];
 filColors=d.filament_color_rgba||[];
 filSubTypes=d.filament_sub_type||[];
+filVendors=d.filament_vendor||[];
 updFil();
 });
 }
@@ -1433,6 +1454,7 @@ function applyPrinterConfig(){
 
 </script>
 <script src="gcvt.js?v=5.48.0"></script>
+<script src="device_extras.js?v=5.48.0"></script>
 </body>
 </html>
 

@@ -79,11 +79,22 @@ function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function
 function setMsg(el, text, cls) { el.textContent = text || ""; el.className = "msg " + (cls || ""); }
 function mm(v) { return v >= 1000 ? (v / 1000).toFixed(2) + " m" : Math.round(v) + " mm"; }
 
-function api(method, path, body) {
-  var opts = { method: method, headers: {} };
-  if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
-  return fetch(path, opts).then(function (r) {
-    return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || ("HTTP " + r.status)); return j; });
+// JSONP: BambuStudio's built-in browser blocks fetch/XHR but allows <script> loads.
+var _cbSeq = 0;
+function api(name, params) {
+  return new Promise(function (resolve, reject) {
+    var cb = "__spool_cb" + (++_cbSeq);
+    var qs = ["cb=" + cb];
+    Object.keys(params || {}).forEach(function (k) {
+      if (params[k] !== undefined && params[k] !== null) qs.push(encodeURIComponent(k) + "=" + encodeURIComponent(params[k]));
+    });
+    var s = document.createElement("script");
+    var timer = setTimeout(function () { done(); reject(new Error("Bridge did not respond")); }, 15000);
+    function done() { clearTimeout(timer); delete window[cb]; s.remove(); }
+    window[cb] = function (j) { done(); if (j && j.error) reject(new Error(j.error)); else resolve(j); };
+    s.onerror = function () { done(); reject(new Error("Bridge request failed")); };
+    s.src = "/api/bridge/spoolman/" + name + ".js?" + qs.join("&");
+    document.body.appendChild(s);
   });
 }
 
@@ -116,7 +127,7 @@ function renderTools() {
   $("tools").innerHTML = html;
   Array.prototype.forEach.call($("tools").querySelectorAll("select"), function (sel) {
     sel.onchange = function () {
-      api("POST", "/api/bridge/spoolman/assign", { tool: Number(sel.dataset.tool), spool_id: sel.value || null })
+      api("assign", { tool: sel.dataset.tool, spool_id: sel.value || "" })
         .then(function (s) { state = s; renderTools(); setMsg($("toolMsg"), "Saved", "ok"); })
         .catch(function (e) { setMsg($("toolMsg"), e.message, "err"); });
     };
@@ -145,7 +156,7 @@ function renderStatus() {
       '<br><span class="muted">Started ' + new Date(j.startedAt).toLocaleString() + (j.source === "printer" ? " · picked up from printer" : "") + "</span>" +
       '<br><button class="secondary" style="margin-top:8px" id="clearJob">Stop tracking this job</button>'
     : '<span class="muted">No print being tracked.</span>');
-  if (j) $("clearJob").onclick = function () { api("POST", "/api/bridge/spoolman/clear_job").then(function (s) { state = s; renderStatus(); }); };
+  if (j) $("clearJob").onclick = function () { api("clear_job").then(function (s) { state = s; renderStatus(); }); };
 
   var h = state.history || [];
   $("history").innerHTML = h.length
@@ -160,14 +171,20 @@ function renderStatus() {
 
 function loadSpools() {
   if (!state.config.url) { spools = []; renderTools(); return Promise.resolve(); }
-  return api("GET", "/api/bridge/spoolman/spools")
+  return api("spools")
     .then(function (d) { spools = d.spools || []; setMsg($("toolMsg"), ""); renderTools(); })
     .catch(function (e) { spools = []; renderTools(); setMsg($("toolMsg"), "Could not load spools: " + e.message, "err"); });
 }
 
 // Best effort: show what the printer reports loaded on each toolhead.
 function loadPrinterFilaments() {
-  return fetch("/server/files/config/snapmaker/print_task.json").then(function (r) { return r.ok ? r.json() : {}; }).then(function (t) {
+  return new Promise(function (resolve) {
+    var cb = "__spool_pt" + (++_cbSeq), s = document.createElement("script");
+    window[cb] = function (j) { delete window[cb]; s.remove(); resolve(j || {}); };
+    s.onerror = function () { delete window[cb]; s.remove(); resolve({}); };
+    s.src = "/api/bridge/proxy.js?cb=" + cb + "&path=" + encodeURIComponent("/server/files/config/snapmaker/print_task.json");
+    document.body.appendChild(s);
+  }).then(function (t) {
     var types = t.filament_type || [], subs = t.filament_sub_type || [], exist = t.filament_exist || [];
     for (var i = 0; i < TOOL_COUNT; i++) {
       if (exist[i] === false) loaded[i] = "empty";
@@ -178,18 +195,18 @@ function loadPrinterFilaments() {
 }
 
 function refresh() {
-  return api("GET", "/api/bridge/spoolman/status").then(function (s) { state = s; renderStatus(); });
+  return api("status").then(function (s) { state = s; renderStatus(); });
 }
 
 $("testBtn").onclick = function () {
   setMsg($("connMsg"), "Testing…");
-  api("GET", "/api/bridge/spoolman/test?url=" + encodeURIComponent($("url").value.trim()))
+  api("test", { url: $("url").value.trim() })
     .then(function (r) { r.ok ? setMsg($("connMsg"), "Connected" + (r.version ? " (Spoolman " + r.version + ")" : ""), "ok") : setMsg($("connMsg"), r.error, "err"); })
     .catch(function (e) { setMsg($("connMsg"), e.message, "err"); });
 };
 
 $("saveBtn").onclick = function () {
-  api("POST", "/api/bridge/spoolman/config", { url: $("url").value.trim(), enabled: $("enabled").checked, autoTrack: $("autoTrack").checked })
+  api("config", { url: $("url").value.trim(), enabled: $("enabled").checked ? 1 : 0, autoTrack: $("autoTrack").checked ? 1 : 0 })
     .then(function (s) { state = s; renderStatus(); setMsg($("connMsg"), "Saved", "ok"); return loadSpools(); })
     .catch(function (e) { setMsg($("connMsg"), e.message, "err"); });
 };

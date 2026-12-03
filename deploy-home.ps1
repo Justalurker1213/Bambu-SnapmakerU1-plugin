@@ -42,10 +42,10 @@ if ($LASTEXITCODE -ne 0 -or -not $depChanged) {
 }
 
 # 2. Copy web UI pages
-foreach ($f in @("webui.html","spoolman.html")) {
+foreach ($f in @("webui.html","spoolman.html","device_extras.js","gcvt.js","gcvt.css")) {
     Copy-Item (Join-Path $srcWeb $f) (Join-Path $dst "web\$f") -Force
 }
-Write-Host "[OK] webui.html + spoolman.html copied" -ForegroundColor Green
+Write-Host "[OK] web UI files copied" -ForegroundColor Green
 
 # 3. Deploy new zip, remove all older zips
 Copy-Item $zip.FullName (Join-Path $dst "web\dist\") -Force
