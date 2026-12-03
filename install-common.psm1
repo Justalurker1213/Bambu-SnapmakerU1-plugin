@@ -6,6 +6,27 @@
 # to turn the throw into a clean exit, preserving original output exactly.
 
 # ==============================================================================
+# 0. Unattended mode - set by the GUI installer, which runs install.ps1 in the
+#    background with no console. Pauses are skipped and questions answered
+#    from what the user already chose in the GUI.
+# ==============================================================================
+$script:InstallerUnattended = $false
+$script:AllowNodeDownload = $false
+
+function Set-InstallerUnattended {
+    param([bool]$AllowNodeDownload = $false)
+    $script:InstallerUnattended = $true
+    $script:AllowNodeDownload = $AllowNodeDownload
+}
+
+function Test-InstallerUnattended { return $script:InstallerUnattended }
+
+# "Press Enter to exit" pause for console runs; no-op when unattended.
+function Wait-ForUser {
+    if (-not $script:InstallerUnattended) { Wait-ForUser | Out-Null }
+}
+
+# ==============================================================================
 # 1. Set-ConsoleUtf8 - UTF-8 console encoding (identical in all 3 scripts)
 # ==============================================================================
 function Set-ConsoleUtf8 {
@@ -20,7 +41,7 @@ function Assert-BambuStudioNotRunning {
     $bambuProcess = Get-Process -Name "bambustudio" -ErrorAction SilentlyContinue
     if ($bambuProcess) {
         Write-Host "  [!] BambuStudio is running. Please close it first." -ForegroundColor Red
-        Read-Host "Press Enter to exit"
+        Wait-ForUser
         throw "BambuStudio is running"
     }
 }
@@ -32,15 +53,34 @@ function Assert-BambuStudioNotRunning {
 #    Returns the detected or user-entered path. Install-mode path validity
 #    (resources\profiles) is validated by the caller.
 # ==============================================================================
+# Possible BambuStudio install folders: the usual locations plus wherever the
+# Windows uninstall registry says Bambu Studio was installed. No prompts.
+function Get-BambuStudioDirCandidates {
+    $paths = New-Object System.Collections.Generic.List[string]
+    foreach ($p in @("C:\Program Files\Bambu Studio", "C:\Program Files (x86)\Bambu Studio", "D:\Program Files\Bambu Studio", "D:\Bambu Studio")) {
+        $paths.Add($p)
+    }
+    $keys = @(
+        "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*",
+        "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*"
+    )
+    foreach ($k in $keys) {
+        Get-ItemProperty $k -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like "Bambu Studio*" } |
+            ForEach-Object {
+                $loc = $_.InstallLocation
+                if (-not $loc -and $_.DisplayIcon) { $loc = Split-Path ($_.DisplayIcon.Trim('"').Split(',')[0]) -Parent }
+                if ($loc) { $paths.Insert(0, $loc.Trim('"').TrimEnd('\')) }
+            }
+    }
+    return $paths | Select-Object -Unique
+}
+
 function Find-BambuStudioDir {
     param([string]$DetectionMode = "Install")
     $bambuDir = $null
-    $searchPaths = @(
-        "C:\Program Files\Bambu Studio",
-        "C:\Program Files (x86)\Bambu Studio",
-        "D:\Program Files\Bambu Studio",
-        "D:\Bambu Studio"
-    )
+    $searchPaths = @(Get-BambuStudioDirCandidates)
 
     foreach ($p in $searchPaths) {
         if ($DetectionMode -eq "Uninstall") {
@@ -318,7 +358,11 @@ function Resolve-NodePath {
         Write-Host "  Please install Node.js LTS from: https://nodejs.org" -ForegroundColor White
         Write-Host "  After installing Node.js, run this installer again." -ForegroundColor White
         Write-Host ""
-        $dlChoice = Read-Host "  Auto-download Node.js LTS installer? (Y/N)"
+        if ($script:InstallerUnattended) {
+            $dlChoice = if ($script:AllowNodeDownload) { "Y" } else { "N" }
+        } else {
+            $dlChoice = Read-Host "  Auto-download Node.js LTS installer? (Y/N)"
+        }
         if ($dlChoice -eq "Y" -or $dlChoice -eq "y") {
             Write-Host "  Downloading Node.js LTS..." -ForegroundColor White
             $nodeMsi = "$env:TEMP\node-lts.msi"
@@ -346,24 +390,24 @@ function Resolve-NodePath {
                         } else {
                             Write-Host "  [X] Node.js installation may have failed." -ForegroundColor Red
                             Write-Host "  Please install manually from https://nodejs.org and rerun." -ForegroundColor Red
-                            Read-Host "Press Enter to exit"
+                            Wait-ForUser
                             throw "NodeInstallFailed"
                         }
                     }
                 } else {
                     Write-Host "  [X] Could not determine latest Node.js version." -ForegroundColor Red
                     Write-Host "  Please install manually from https://nodejs.org and rerun." -ForegroundColor Red
-                    Read-Host "Press Enter to exit"
+                    Wait-ForUser
                     throw "NodeVersionUnknown"
                 }
             } catch {
                 Write-Host "  [X] Download failed: $_" -ForegroundColor Red
                 Write-Host "  Please install Node.js manually from https://nodejs.org and rerun." -ForegroundColor Red
-                Read-Host "Press Enter to exit"
+                Wait-ForUser
                 throw "NodeDownloadFailed"
             }
         } else {
-            Read-Host "Press Enter to exit"
+            Wait-ForUser
             throw "NodeDeclined"
         }
     }
@@ -522,7 +566,7 @@ function Copy-ProfilesToBambuDir {
         Write-Host "  [X] Failed to copy Snapmaker.json" -ForegroundColor Red
         Write-Host "  $_" -ForegroundColor Red
         Write-Host "  Try running as Administrator." -ForegroundColor Yellow
-        Read-Host "Press Enter to exit"
+        Wait-ForUser
         throw "CopySnapmakerJsonFailed"
     }
 
@@ -538,7 +582,7 @@ function Copy-ProfilesToBambuDir {
         Write-Host "  [X] Failed to copy Snapmaker\ directory" -ForegroundColor Red
         Write-Host "  $_" -ForegroundColor Red
         Write-Host "  Try running as Administrator." -ForegroundColor Yellow
-        Read-Host "Press Enter to exit"
+        Wait-ForUser
         throw "CopySnapmakerDirFailed"
     }
 }

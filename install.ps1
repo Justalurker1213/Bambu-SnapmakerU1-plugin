@@ -1,7 +1,17 @@
+# install.ps1 - console installer. install.bat opens the graphical installer
+# (install-gui.ps1), which runs this script with -Unattended in the background.
+param(
+    [switch]$Unattended,              # no prompts (used by the GUI)
+    [string]$BambuDir = "",           # skip detection
+    [ValidateSet("ask", "yes", "no")][string]$AutoStart = "ask",
+    [switch]$AllowNodeDownload        # unattended: download Node.js LTS if missing
+)
+
 Import-Module "$PSScriptRoot\install-common.psm1"
+if ($Unattended) { Set-InstallerUnattended -AllowNodeDownload:$AllowNodeDownload }
 Set-ConsoleUtf8
 
-$Host.UI.RawUI.WindowTitle = "Snapmaker U1 - BambuStudio Compatibility Pack v5.48.0 Installer"
+if (-not $Unattended) { $Host.UI.RawUI.WindowTitle = "Snapmaker U1 - BambuStudio Compatibility Pack v5.48.0 Installer" }
 
 Write-Host ""
 Write-Host "  ======================================================" -ForegroundColor Cyan
@@ -18,12 +28,12 @@ try {
 $pkgDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 Write-Host "  [1/10] Detecting BambuStudio..." -ForegroundColor White
-$bambuDir = Find-BambuStudioDir -DetectionMode Install
+$bambuDir = if ($BambuDir) { $BambuDir.TrimEnd('\') } else { Find-BambuStudioDir -DetectionMode Install }
 
 if (-not (Test-Path "$bambuDir\resources\profiles")) {
     Write-Host "  [X] Invalid path: $bambuDir" -ForegroundColor Red
     Write-Host "  The 'resources\profiles' directory was not found." -ForegroundColor Red
-    Read-Host "Press Enter to exit"
+    Wait-ForUser
     exit 1
 }
 
@@ -37,10 +47,10 @@ Write-Host "      send prints to the U1 and control it from the Device tab" -For
 Write-Host "    - walk you through connecting your printer (and optionally Spoolman)" -ForegroundColor Gray
 Write-Host "  Your existing presets and Bridge settings are kept." -ForegroundColor DarkGray
 Write-Host ""
-$confirm = Read-Host "  Continue? (Y/n)"
+$confirm = if ($Unattended) { "Y" } else { Read-Host "  Continue? (Y/n)" }
 if ($confirm -ne "" -and $confirm -ne "Y" -and $confirm -ne "y") {
     Write-Host "  Cancelled." -ForegroundColor Yellow
-    Read-Host "Press Enter to exit"
+    Wait-ForUser
     exit 0
 }
 
@@ -135,7 +145,9 @@ if (-not (Test-Path $bridgeSrc)) {
         # [8/10] Guided setup: printer connection, Spoolman, remote access
         Write-Host ""
         Write-Host "  [8/10] Setting up the Bridge..." -ForegroundColor White
-        if ($npmOk) {
+        if ($Unattended) {
+            Write-Host "  Settings are chosen in the installer window." -ForegroundColor DarkGray
+        } elseif ($npmOk) {
             & $nodePath "$bridgeDst\setup-wizard.js"
             if ($LASTEXITCODE -ne 0) {
                 Write-Host "  [!] Setup did not finish - run configure.bat any time to try again." -ForegroundColor Yellow
@@ -144,8 +156,12 @@ if (-not (Test-Path $bridgeSrc)) {
             Write-Host "  Skipped (npm dependencies missing). Run configure.bat after fixing npm." -ForegroundColor Yellow
         }
         Write-Host ""
-        $autoStart = Read-Host "  Start the Bridge automatically when you log in to Windows? (Y/n)"
-        $script:bridgeAutoStart = ($autoStart -eq "" -or $autoStart -eq "Y" -or $autoStart -eq "y")
+        if ($AutoStart -eq "ask") {
+            $answer = Read-Host "  Start the Bridge automatically when you log in to Windows? (Y/n)"
+            $script:bridgeAutoStart = ($answer -eq "" -or $answer -eq "Y" -or $answer -eq "y")
+        } else {
+            $script:bridgeAutoStart = ($AutoStart -eq "yes")
+        }
         if ($script:bridgeAutoStart) {
             New-BridgeStartupShortcut -VbsPath $vbsPath -BridgeDir $bridgeDst
         } else {
@@ -232,4 +248,7 @@ Write-Host "  Change settings later: run configure.bat, or open http://127.0.0.1
 Write-Host "  (gear icon for the printer connection, Spools for Spoolman)." -ForegroundColor DarkGray
 Write-Host "  Settings are stored in: %APPDATA%\BambuStudio-Bridge\" -ForegroundColor DarkGray
 Write-Host ""
-Read-Host "Press Enter to exit"
+Wait-ForUser
+# Exit code for the GUI: 0 = installed, 2 = installed with problems
+if (-not ($bridgeOk -and $vendorOk -and $u1Ok)) { exit 2 }
+exit 0

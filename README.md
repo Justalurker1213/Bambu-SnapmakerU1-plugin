@@ -23,21 +23,23 @@ This project was developed with Solo by ByteDance, in cooperation with Zhipu AI'
 
 ### Step 1: Install the Compatibility Pack
 
-#### Windows (Automatic Installation)
+#### Windows
 
-1. Right-click `install.bat` → **Run as administrator**
-2. The script detects BambuStudio, installs the profiles and the Bridge, then walks you through setup:
-   - **Printer** — search your network for the U1, type its IP, or connect through your home Bridge over Tailscale. The connection is tested, and you're asked for an API key only if the printer needs one.
-   - **Spoolman** (optional) — enter your Spoolman address, then pick the spool on each toolhead from your Spoolman list.
-   - **Access** — this computer only (default), plus your Tailscale devices, or the whole network.
-   - **Start at login** — yes/no.
-3. If BambuStudio is not detected, enter the installation path manually
+1. Double-click `install.bat`. Windows asks for administrator permission (needed to add profiles to BambuStudio's folder).
+2. The setup window walks you through it:
+   - **Welcome** — checks BambuStudio is closed and whether Node.js is installed (it's downloaded for you if not).
+   - **Location** — the BambuStudio folder is detected automatically; **Browse** if it's somewhere else. Choose whether the Bridge starts when you log in.
+   - **Installing** — profiles and the Bridge are installed, with a live log.
+   - **Connect your printer** — **Search** finds the U1 on your network, or type its IP, or connect through your home Bridge over Tailscale. **Test connection** checks it (an API key is only needed if the printer asks for one).
+   - **Spoolman** (optional) — enter your Spoolman address, **Connect**, then pick the spool on each toolhead.
+   - **Almost done** — who can open the Bridge (this computer only by default), then **Finish** saves the settings, restarts the Bridge and opens it in your browser.
+3. Your existing settings are filled in, so re-running the installer to update keeps them.
 
-Every question shows the current value in brackets; press Enter to keep it, so reinstalling never loses your settings.
+Prefer a terminal? `install-console.bat` runs the same install with questions in the console window.
 
 **Change settings later:** run `configure.bat` (all settings) or `configure.bat spoolman` / `printer` / `remote` for one section. It restarts the Bridge afterwards. On Linux: `./configure.sh`.
 
-> After installation, the original compatibility pack directory can be deleted, except for `configure.bat`/`configure.ps1`/`install-common.psm1` if you want to re-run setup from there; Bridge and configuration live in the BambuStudio directory and APPDATA.
+> After installation, the pack folder can be deleted, except `configure.bat`, `configure.ps1` and `install-common.psm1` if you want to re-run setup from there; the Bridge and its settings live in the BambuStudio folder and `%APPDATA%\BambuStudio-Bridge`.
 
 #### Linux (Automatic Installation)
 
@@ -58,8 +60,9 @@ The install script automatically:
 5. Copies the Snapmaker profiles into BambuStudio's `resources/profiles/`
 6. Installs the Bridge Server to `~/.local/share/BambuStudio-Bridge/bridge/`
 7. Installs npm dependencies
-8. Creates a systemd user service (or .desktop autostart + cron watchdog)
-9. Starts the Bridge Server
+8. Asks setup questions in the terminal: find or enter the printer (connection tested), optional Spoolman with a spool picker per toolhead, and who can open the Bridge. Press Enter to keep the value in brackets.
+9. Creates a systemd user service (or .desktop autostart + cron watchdog)
+10. Starts the Bridge Server
 
 **BambuStudio installation method notes**:
 
@@ -361,7 +364,7 @@ A: This was fixed in v5.18.1; the install script no longer deletes user-defined 
 
 ## Version History
 
-- **Fork** (2026-12) - Guided setup in the installers (printer search/test, Spoolman with spool picker, access, auto-start) + `configure.bat`/`configure.sh`; installer stops the old Bridge and watchdog before replacing files and reports npm failures; watchdog fixed (it failed to parse on Windows PowerShell 5.1 and assumed C:\\Program Files); English-only (Chinese docs and UI removed); AI Lab removed (G-code conversion kept as `gcode_convert.js`; old AI settings and API key are dropped from the config on next save); Spoolman filament tracking (`/spoolman`); security hardening (cross-site + DNS-rebinding guards, path-traversal fix in G-code file endpoints, G-code injection validation, zenity without a shell, API key redacted from debug export); log rotation at 10 MB; no self-respawn under systemd; install.sh detects npm failures
+- **Fork** (2026-12) - Graphical Windows installer (`install.bat`; text mode in `install-console.bat`); guided setup in the installers (printer search/test, Spoolman with spool picker, access, auto-start) + `configure.bat`/`configure.sh`; installer stops the old Bridge and watchdog before replacing files and reports npm failures; watchdog fixed (it failed to parse on Windows PowerShell 5.1 and assumed C:\\Program Files); English-only (Chinese docs and UI removed); AI Lab removed (G-code conversion kept as `gcode_convert.js`; old AI settings and API key are dropped from the config on next save); Spoolman filament tracking (`/spoolman`); security hardening (cross-site + DNS-rebinding guards, path-traversal fix in G-code file endpoints, G-code injection validation, zenity without a shell, API key redacted from debug export); log rotation at 10 MB; no self-respawn under systemd; install.sh detects npm failures
 - **v5.48.0** (2026-10-08) - Fixed 8+ color project filament mapping showing only the first 4 slots (traps.md #164): the G-code slots in the webui.html print-confirm dialog are now dynamic — rendered according to the actual slot count in the metadata (supports 8+ color BambuStudio projects); mapping rows show only the colors **actually used** by the gcode (`filament_used_mm>0` filter, falling back to showing all typed slots when no usage data exists); physical slots remain 4 (U1 is a four-head machine); also fixed two issues — auto-match grabbing physical slots for unused slots, and `SET_PRINT_USED_EXTRUDERS` mislabeling unused physical heads; version numbers fully unified (fixed version numbers missed in webui.html/install scripts in v5.47.0)
 - **v5.47.0** (2026-08-24) - Cascade link network efficiency optimization + large-file transfer stability (targeted fix for "lag" observed on external networks): 1) **keep-alive connection pool** (http/https Agent) — previously each request created a new TCP+TLS connection, and each TLS handshake across Tailscale cost +100~400ms; tens of requests per panel refresh was the main cause of "lag"; 2) **gzip response compression** (express compression, ≥1KB, JSONP `cb=` requests exempted to protect old WebViews) — cross-network traffic for file lists/G-code text reduced ~70-80%; 3) **streaming relay** (proxyToMoonraker/webcam switched from arrayBuffer full buffering to pipeline) — a 146MB G-code cascade download verified complete (17.5s) with zero full-memory buffering on either end; 4) **WS 30s ping keep-alive** — prevents panel state freezing from idle disconnects through Tailscale/NAT; 5) **automatic retry of transient upload network errors** (ECONNRESET/ETIMEDOUT, etc., retrying once after 2s; Moonraker uploads are idempotent and safe); 6) deploy-home.ps1 added dependency auto-sync (compression is a new runtime dependency; a missing old node_modules would crash on startup)
 - **v5.46.0** (2026-08-24) - Cascade architecture (two Bridges) + WebUI graphical connection configuration: remote Bridge A treats home Bridge B as a "printer" — popups/slicing/AI Lab all handled locally on A, with B doing pure relay, printer credentials stored only on B's side; WebUI gear settings added the Connection section (Local printer / Remote Bridge radio buttons + Test connectivity detection via `/api/bridge/test_upstream.js`); the installer returned to pure-local (removed v5.45.0's command-line mode selection; all remote configuration moved to the WebUI); fixed the always-reproducible gzip forwarding header bug in the cascade (node-fetch forwards the original content-encoding header after auto-decompression, causing the downstream gunzip of plain text to report "incorrect header check", traps.md #161); added the `BRIDGE_CONFIG_DIR` environment variable for multi-instance debugging (traps.md #162); test script restored net_utils.test.js back to 52/52 (traps.md #163)

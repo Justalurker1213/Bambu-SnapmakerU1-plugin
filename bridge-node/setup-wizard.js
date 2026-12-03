@@ -288,8 +288,77 @@ async function stepRemote(cfg, n, total) {
   }
 }
 
+// ─── Helper commands for the graphical installer (JSON on stdout) ───
+//   --scan                         → [{ ip, name }]
+//   --test-printer HOST PORT [KEY] → { ok, auth?, detail?, error? }
+//   --test-bridge URL              → { ok }
+//   --test-spoolman URL            → { ok, version, spools: [{ id, label }] } | { ok: false, error }
+//   --show-config                  → current bridge_config.json
+//   --merge-config FILE            → merge a JSON patch into bridge_config.json
+//   add --out FILE to write the JSON to a file instead of stdout
+async function helperCommand() {
+  const a = process.argv;
+  // --out FILE writes the JSON to a file (the GUI runs node without a console).
+  const outFile = argValue("--out");
+  const out = (o) => {
+    const text = JSON.stringify(o) + "\n";
+    if (outFile) fs.writeFileSync(outFile, text, "utf-8");
+    else process.stdout.write(text);
+  };
+  if (a.includes("--show-config")) {
+    out(loadConfig());
+    return true;
+  }
+  if (a.includes("--merge-config")) {
+    // Apply settings chosen in the GUI: top-level keys replace, spoolman is merged.
+    const patch = JSON.parse(fs.readFileSync(argValue("--merge-config"), "utf-8").replace(/^\uFEFF/, ""));
+    const cfg = loadConfig();
+    for (const [k, v] of Object.entries(patch)) {
+      if (k === "spoolman" && v && typeof v === "object") cfg.spoolman = { ...(cfg.spoolman || {}), ...v };
+      else cfg[k] = v;
+    }
+    saveConfig(cfg);
+    out({ ok: true, file: CONFIG_FILE });
+    return true;
+  }
+  if (a.includes("--scan")) {
+    out((await scanPrinters(5)) || []);
+    return true;
+  }
+  if (a.includes("--test-printer")) {
+    const i = a.indexOf("--test-printer");
+    out(await testPrinter(a[i + 1], parseInt(a[i + 2], 10) || 80, a[i + 3] || ""));
+    return true;
+  }
+  if (a.includes("--test-bridge")) {
+    try { out({ ok: (await getJson(`${argValue("--test-bridge").replace(/\/+$/, "")}/server/info`, {}, 8000)).ok }); }
+    catch (e) { out({ ok: false, error: e.message }); }
+    return true;
+  }
+  if (a.includes("--test-spoolman")) {
+    const url = String(argValue("--test-spoolman") || "").replace(/\/+$/, "");
+    try {
+      const info = await getJson(`${url}/api/v1/info`);
+      if (!info.ok) throw new Error(`HTTP ${info.status}`);
+      const list = await getJson(`${url}/api/v1/spool?allow_archived=false`);
+      const spools = (Array.isArray(list.body) ? list.body : []).map((s) => {
+        const f = s.filament || {};
+        const label = [f.vendor && f.vendor.name, f.material, f.name].filter(Boolean).join(" ") || `Spool ${s.id}`;
+        const left = typeof s.remaining_weight === "number" ? ` (${Math.round(s.remaining_weight)} g left)` : "";
+        return { id: s.id, label: `#${s.id}  ${label}${left}` };
+      });
+      out({ ok: true, version: info.body && info.body.version, spools });
+    } catch (e) {
+      out({ ok: false, error: e.name === "AbortError" ? "no response" : e.message });
+    }
+    return true;
+  }
+  return false;
+}
+
 // ─── Main ───
 async function main() {
+  if (await helperCommand()) return;
   if (!process.stdin.isTTY) {
     console.log("  Setup skipped (not an interactive terminal). Run configure.bat / configure.sh later.");
     return;
