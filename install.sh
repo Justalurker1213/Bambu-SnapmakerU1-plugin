@@ -2,7 +2,7 @@
 # Snapmaker U1 BambuStudio Compatibility Pack v5.46.0 - Linux Installer
 set -e
 
-VERSION="5.46.0"
+VERSION="5.49.0"
 BRIDGE_PORT=13628
 
 # Colors

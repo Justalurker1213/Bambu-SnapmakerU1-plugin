@@ -15,3 +15,4 @@ bridge-node/test*.js
 bridge-node/diff_check*.js
 git_push_*
 compare_pla.py
+dist/

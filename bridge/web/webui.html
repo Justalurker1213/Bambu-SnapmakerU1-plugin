@@ -227,7 +227,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .bridge-offline-bar button{background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:4px 12px;cursor:pointer;font-size:12px;white-space:nowrap}
 .bridge-offline-bar button:hover{background:rgba(255,255,255,0.35)}
 </style>
-<link rel="stylesheet" href="gcvt.css?v=5.48.0">
+<link rel="stylesheet" href="gcvt.css?v=5.49.0">
 </head>
 <body>
 <div class="bridge-offline-bar" id="offlineBar">
@@ -560,7 +560,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <div id="updateStatus" style="margin-bottom:12px"></div>
 <div style="font-size:13px;color:var(--text2);margin-bottom:8px">
 <span data-i18n="about_repo_url">Repository URL:</span>
-<div style="margin-top:4px;padding:8px 12px;background:var(--bg);border-radius:6px;font-size:12px;word-break:break-all"><a href="javascript:void(0)" onclick="openExternal('https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat')" style="color:var(--primary);text-decoration:none;user-select:all">https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat</a></div>
+<div style="margin-top:4px;padding:8px 12px;background:var(--bg);border-radius:6px;font-size:12px;word-break:break-all"><a href="javascript:void(0)" onclick="openExternal('https://github.com/Justalurker1213/Bambu-SnapmakerU1-plugin')" style="color:var(--primary);text-decoration:none;user-select:all">https://github.com/Justalurker1213/Bambu-SnapmakerU1-plugin</a></div>
 </div>
 <div style="margin-top:8px;font-size:12px;color:var(--text3)" data-i18n="about_update_hint">Check GitHub for the latest version and updates</div>
 </div>
@@ -706,7 +706,7 @@ function switchTab(tab){
   $('about-content').style.display=tab==='about'?'block':'none';
   $('gcvt-content').style.display=tab==='gcvt'?'block':'none';
   if(tab==='debug') loadDebugLogs();
-  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.48.0';checkUpdate();}
+  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.49.0';checkUpdate();}
   if(tab==='gcvt') gcvtInit();
 }
 
@@ -1054,7 +1054,7 @@ if(!d.latest){el.innerHTML='<span style="color:var(--text3);font-size:12px">'+t(
 var cur=d.current||'0.0.0';
 var c=cmpVer(d.latest,cur);
 if(c>0){
-var repoUrl=d.url||'https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat';
+var repoUrl=d.url||'https://github.com/Justalurker1213/Bambu-SnapmakerU1-plugin';
 el.innerHTML='<div style="padding:10px 16px;background:rgba(255,152,0,.1);border:1px solid #ff9800;border-radius:8px;font-size:13px;color:#ff9800">'+t('update_available').replace('{ver}',d.latest)+'<br><a href="javascript:void(0)" onclick="openExternal(\''+repoUrl+'\')" style="font-size:11px;color:var(--primary);text-decoration:underline">'+t('update_manual')+'</a></div>';
 }else{
 el.innerHTML='<span style="color:#4caf50;font-size:12px">&#10003; '+t('update_latest')+'</span>';
@@ -1453,8 +1453,8 @@ function applyPrinterConfig(){
 }
 
 </script>
-<script src="gcvt.js?v=5.48.0"></script>
-<script src="device_extras.js?v=5.48.0"></script>
+<script src="gcvt.js?v=5.49.0"></script>
+<script src="device_extras.js?v=5.49.0"></script>
 </body>
 </html>
 
