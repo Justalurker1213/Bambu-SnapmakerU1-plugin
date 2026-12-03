@@ -27,8 +27,8 @@ cyan "    Snapmaker U1 BambuStudio Compatibility Pack v${VERSION}"
 cyan "  ======================================================"
 echo ""
 
-# ─── [0/9] Prerequisites check ───
-white "  [0/9] Checking prerequisites..."
+# ─── [0/10] Prerequisites check ───
+white "  [0/10] Checking prerequisites..."
 
 if ! command -v node &>/dev/null; then
     red "  [X] Node.js is required but not installed!"
@@ -52,8 +52,8 @@ if pgrep -f -i "[Bb]ambu" &>/dev/null; then
     exit 1
 fi
 
-# ─── [1/9] Detect BambuStudio ───
-white "  [1/9] Detecting BambuStudio..."
+# ─── [1/10] Detect BambuStudio ───
+white "  [1/10] Detecting BambuStudio..."
 
 detect_bambu() {
     # 1. Check common install directories
@@ -212,13 +212,18 @@ fi
 echo ""
 
 # Confirm
-if [ "$BAMBU_MODE" = "skip" ]; then
-    echo -n "  Install Bridge Server only? (Y/N) "
-else
-    echo -n "  Install Snapmaker U1 profiles + Bridge Server? (Y/N) "
+white "  This installer will:"
+if [ "$BAMBU_MODE" != "skip" ]; then
+    dark "    - add the Snapmaker U1 printer, process and filament profiles to BambuStudio"
 fi
+dark "    - install the Bridge, a small background service that lets BambuStudio"
+dark "      send prints to the U1 and control it from the Device tab"
+dark "    - walk you through connecting your printer (and optionally Spoolman)"
+dark "  Your existing presets and Bridge settings are kept."
+echo ""
+echo -n "  Continue? (Y/n) "
 read -r confirm
-if [[ "$confirm" != "Y" && "$confirm" != "y" ]]; then
+if [[ -n "$confirm" && "$confirm" != "Y" && "$confirm" != "y" ]]; then
     yellow "  Cancelled."
     exit 0
 fi
@@ -228,8 +233,8 @@ echo ""
 # ─── Steps 2-6: BambuStudio profiles (skip in Bridge-only mode) ───
 if [ "$BAMBU_MODE" != "skip" ]; then
 
-# ─── [2/9] Clear BambuStudio system cache ───
-white "  [2/9] Clearing BambuStudio system cache..."
+# ─── [2/10] Clear BambuStudio system cache ───
+white "  [2/10] Clearing BambuStudio system cache..."
 SYSTEM_CACHE="$BAMBU_CONFIG_DIR/system"
 if [ -d "$SYSTEM_CACHE/Snapmaker" ]; then
     rm -rf "$SYSTEM_CACHE/Snapmaker"
@@ -239,16 +244,16 @@ else
     dark "  No system cache found (OK)"
 fi
 
-# ─── [3/9] Preserve user custom presets ───
-white "  [3/9] Preserving user custom presets..."
+# ─── [3/10] Preserve user custom presets ───
+white "  [3/10] Preserving user custom presets..."
 if [ -d "$BAMBU_CONFIG_DIR/user" ]; then
     green "  User presets directory found (preserved)"
 else
     dark "  No user presets directory (OK)"
 fi
 
-# ─── [4/9] Clean filament cache in BambuStudio.conf ───
-white "  [4/9] Cleaning filament cache in BambuStudio.conf..."
+# ─── [4/10] Clean filament cache in BambuStudio.conf ───
+white "  [4/10] Cleaning filament cache in BambuStudio.conf..."
 CONF_FILE="$BAMBU_CONFIG_DIR/BambuStudio.conf"
 if [ -f "$CONF_FILE" ]; then
     # Use node to handle JSON safely (node is a prerequisite)
@@ -321,8 +326,8 @@ else
     dark "  BambuStudio.conf not found (OK for first install)"
 fi
 
-# ─── [5/9] Patch user machine configs ───
-white "  [5/9] Patching user machine configs (print_host -> Bridge)..."
+# ─── [5/10] Patch user machine configs ───
+white "  [5/10] Patching user machine configs (print_host -> Bridge)..."
 PATCH_HOST="http://127.0.0.1:${BRIDGE_PORT}"
 PATCH_WEBUI="http://127.0.0.1:${BRIDGE_PORT}"
 PATCHED_COUNT=0
@@ -378,8 +383,8 @@ if [ "$PATCHED_COUNT" -eq 0 ]; then
     dark "  No user machine configs needed patching (OK)"
 fi
 
-# ─── [6/9] Installing profiles ───
-white "  [6/9] Installing profiles..."
+# ─── [6/10] Installing profiles ───
+white "  [6/10] Installing profiles..."
 
 if [ "$BAMBU_MODE" = "flatpak" ]; then
     # Flatpak: install to resources/profiles/ with sudo (vendor list is read from here)
@@ -440,8 +445,8 @@ fi
 
 fi  # end of "if BAMBU_MODE != skip"
 
-# ─── [7/9] Installing Bridge Server ───
-white "  [7/9] Installing Bridge Server (Node.js)..."
+# ─── [7/10] Installing Bridge Server ───
+white "  [7/10] Installing Bridge Server (Node.js)..."
 
 BRIDGE_SRC="$PKG_DIR/bridge-node"
 WEB_SRC="$PKG_DIR/bridge/web"
@@ -484,10 +489,20 @@ else
     if [ -f "$BRIDGE_INSTALL_DIR/start-bridge.sh" ]; then
         chmod +x "$BRIDGE_INSTALL_DIR/start-bridge.sh"
     fi
+
+    # ─── [8/10] Guided setup: printer connection, Spoolman, remote access ───
+    echo ""
+    white "  [8/10] Setting up the Bridge..."
+    if { : < /dev/tty; } 2>/dev/null; then   # a real terminal is available
+        node "$BRIDGE_INSTALL_DIR/setup-wizard.js" --config-dir "$BRIDGE_CONFIG_DIR" < /dev/tty \
+            || yellow "  [!] Setup did not finish - run ./configure.sh any time to try again."
+    else
+        dark "  No terminal available - skipped. Run ./configure.sh later."
+    fi
 fi
 
-# ─── [8/9] Verifying ───
-white "  [8/9] Verifying..."
+# ─── [9/10] Verifying ───
+white "  [9/10] Verifying..."
 
 VERIFY_OK=true
 
@@ -532,8 +547,8 @@ else
     yellow "  Bridge Server: not installed"
 fi
 
-# ─── [9/9] Starting Bridge Server + autostart ───
-white "  [9/9] Starting Bridge Server..."
+# ─── [10/10] Starting Bridge Server + autostart ───
+white "  [10/10] Starting Bridge Server..."
 
 mkdir -p "$BRIDGE_CONFIG_DIR"
 
@@ -668,6 +683,7 @@ if [ "$BAMBU_MODE" != "skip" ]; then
 fi
 green "    - Bridge Server (Node.js) -> $BRIDGE_INSTALL_DIR"
 green "    - Auto-start -> systemd user service / .desktop autostart"
+dark "  Change settings later: ./configure.sh, or open http://127.0.0.1:${BRIDGE_PORT}"
 echo ""
 if [ "$BAMBU_MODE" = "skip" ]; then
     white "  Next steps:"
@@ -681,10 +697,6 @@ else
     dark "    2. Add Printer -> Snapmaker -> Snapmaker U1"
     dark "    3. Slice and click Print -> native dialog will appear"
     echo ""
-    dark "  Bridge auto-detects your printer via mDNS (no manual IP needed)."
-    dark "  If auto-detection fails, open http://127.0.0.1:${BRIDGE_PORT} in browser to configure."
-    dark "  Using BambuStudio AWAY from home? Open http://127.0.0.1:${BRIDGE_PORT} ->"
-    dark "  settings -> Remote Bridge, and point it at your home Bridge (Tailscale)."
 fi
 echo ""
 dark "  Bridge config: $BRIDGE_CONFIG_DIR/"

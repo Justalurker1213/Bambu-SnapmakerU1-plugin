@@ -1,6 +1,7 @@
 # Bridge Watchdog — auto-restart bridge if it crashes
 # Called by Windows Task Scheduler every 2 minutes
-$bridgeDir = "C:\Program Files\Bambu Studio\bridge"
+# This script lives in the installed bridge folder, wherever BambuStudio is installed.
+$bridgeDir = $PSScriptRoot
 $serverJs = Join-Path $bridgeDir "server.js"
 $vbsPath = "$env:APPDATA\BambuStudio-Bridge\start-hidden.vbs"
 
@@ -28,9 +29,11 @@ if (-not $listening) {
     if (Test-Path $vbsPath) {
         Start-Process "wscript.exe" -ArgumentList "`"$vbsPath`""
     } elseif (Test-Path $serverJs) {
-        $nodePath = (Get-Command node -ErrorAction SilentlyContinue)?.Source
-        if ($nodePath) {
-            Start-Process $nodePath -ArgumentList $serverJs -WindowStyle Hidden
+        # Windows PowerShell 5.1 (what the scheduled task runs) has no ?. operator —
+        # using it made the whole script fail to parse, so the watchdog never ran.
+        $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+        if ($nodeCmd) {
+            Start-Process $nodeCmd.Source -ArgumentList "`"$serverJs`"" -WorkingDirectory $bridgeDir -WindowStyle Hidden
         }
     }
 }

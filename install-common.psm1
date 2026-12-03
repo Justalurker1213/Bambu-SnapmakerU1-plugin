@@ -380,17 +380,27 @@ function Install-NpmDependencies {
         [Parameter(Mandatory)][string]$NodePath
     )
     Write-Host "  Installing npm dependencies..." -ForegroundColor White
+    $ok = $false
     try {
         Push-Location $BridgeDir
         $npmCmd = Join-Path (Split-Path $NodePath) 'npm.cmd'
-        & $npmCmd install --production 2>&1 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
-        Pop-Location
-        Write-Host "  npm dependencies installed" -ForegroundColor Green
+        if (-not (Test-Path $npmCmd)) { $npmCmd = 'npm.cmd' }  # nvm / non-standard layouts: use PATH
+        & $npmCmd install --omit=dev --no-audit --no-fund 2>&1 | ForEach-Object { Write-Host "    $_" -ForegroundColor DarkGray }
+        # npm failures don't throw in PowerShell; the exit code is the only signal.
+        $ok = ($LASTEXITCODE -eq 0)
     } catch {
+        Write-Host "    $_" -ForegroundColor DarkGray
+    } finally {
         Pop-Location
-        Write-Host "  [!] npm install failed: $_" -ForegroundColor Yellow
-        Write-Host "  You may need to run 'npm install' manually in $BridgeDir" -ForegroundColor Yellow
     }
+    if ($ok) {
+        Write-Host "  npm dependencies installed" -ForegroundColor Green
+    } else {
+        Write-Host "  [X] npm install failed - the Bridge cannot start without its dependencies." -ForegroundColor Red
+        Write-Host "      Fix the error above, then run in an admin terminal:" -ForegroundColor Red
+        Write-Host "      cd `"$BridgeDir`" ; npm install --omit=dev" -ForegroundColor Red
+    }
+    return $ok
 }
 
 # ==============================================================================

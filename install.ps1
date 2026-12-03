@@ -17,7 +17,7 @@ try {
 
 $pkgDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-Write-Host "  [1/9] Detecting BambuStudio..." -ForegroundColor White
+Write-Host "  [1/10] Detecting BambuStudio..." -ForegroundColor White
 $bambuDir = Find-BambuStudioDir -DetectionMode Install
 
 if (-not (Test-Path "$bambuDir\resources\profiles")) {
@@ -30,8 +30,15 @@ if (-not (Test-Path "$bambuDir\resources\profiles")) {
 Write-Host "  Found: $bambuDir" -ForegroundColor Green
 Write-Host ""
 
-$confirm = Read-Host "  Install Snapmaker U1 profiles + Bridge Server? (Y/N)"
-if ($confirm -ne "Y" -and $confirm -ne "y") {
+Write-Host "  This installer will:" -ForegroundColor White
+Write-Host "    - add the Snapmaker U1 printer, process and filament profiles to BambuStudio" -ForegroundColor Gray
+Write-Host "    - install the Bridge, a small background service that lets BambuStudio" -ForegroundColor Gray
+Write-Host "      send prints to the U1 and control it from the Device tab" -ForegroundColor Gray
+Write-Host "    - walk you through connecting your printer (and optionally Spoolman)" -ForegroundColor Gray
+Write-Host "  Your existing presets and Bridge settings are kept." -ForegroundColor DarkGray
+Write-Host ""
+$confirm = Read-Host "  Continue? (Y/n)"
+if ($confirm -ne "" -and $confirm -ne "Y" -and $confirm -ne "y") {
     Write-Host "  Cancelled." -ForegroundColor Yellow
     Read-Host "Press Enter to exit"
     exit 0
@@ -39,7 +46,7 @@ if ($confirm -ne "Y" -and $confirm -ne "y") {
 
 Write-Host ""
 
-Write-Host "  [2/9] Clearing BambuStudio system cache..." -ForegroundColor White
+Write-Host "  [2/10] Clearing BambuStudio system cache..." -ForegroundColor White
 $cacheExisted = Clear-BambuSystemCache
 if ($cacheExisted) {
     Write-Host "  Cleared system cache directory" -ForegroundColor Green
@@ -47,7 +54,7 @@ if ($cacheExisted) {
     Write-Host "  No system cache found (OK)" -ForegroundColor DarkGray
 }
 
-Write-Host "  [3/9] Preserving user custom presets..." -ForegroundColor White
+Write-Host "  [3/10] Preserving user custom presets..." -ForegroundColor White
 $userDirFound = $false
 foreach ($cfgDir in (Get-BambuConfigDirs)) { if (Test-Path "$cfgDir\user") { $userDirFound = $true } }
 if ($userDirFound) {
@@ -56,7 +63,7 @@ if ($userDirFound) {
     Write-Host "  No user presets directory (OK)" -ForegroundColor DarkGray
 }
 
-Write-Host "  [4/9] Cleaning filament cache in BambuStudio.conf..." -ForegroundColor White
+Write-Host "  [4/10] Cleaning filament cache in BambuStudio.conf..." -ForegroundColor White
 $result = Clean-SnapmakerEntriesFromConf -ShowRemovedCount
 if ($result -eq "Cleaned") {
     Write-Host "  Cleaned filament cache in BambuStudio.conf (backup: .bak)" -ForegroundColor Green
@@ -66,7 +73,7 @@ if ($result -eq "Cleaned") {
     Write-Host "  BambuStudio.conf not found (OK for first install)" -ForegroundColor DarkGray
 }
 
-Write-Host "  [5/9] Patching user machine configs (print_host -> Bridge)..." -ForegroundColor White
+Write-Host "  [5/10] Patching user machine configs (print_host -> Bridge)..." -ForegroundColor White
 $patchedCount = Patch-UserMachineConfigs
 if ($patchedCount -eq 0) {
     Write-Host "  No user machine configs needed patching (OK)" -ForegroundColor DarkGray
@@ -74,14 +81,14 @@ if ($patchedCount -eq 0) {
     Write-Host "  Patched $patchedCount user machine config(s)" -ForegroundColor Green
 }
 
-Write-Host "  [6/9] Installing profiles..." -ForegroundColor White
+Write-Host "  [6/10] Installing profiles..." -ForegroundColor White
 try {
     Copy-ProfilesToBambuDir -PkgDir $pkgDir -BambuDir $bambuDir
 } catch {
     exit 1
 }
 
-Write-Host "  [7/9] Installing Bridge Server (Node.js)..." -ForegroundColor White
+Write-Host "  [7/10] Installing Bridge Server (Node.js)..." -ForegroundColor White
 $bridgeSrc = "$pkgDir\bridge-node"
 $bridgeDst = "$bambuDir\bridge"
 $webSrc = "$pkgDir\bridge\web"
@@ -90,6 +97,12 @@ if (-not (Test-Path $bridgeSrc)) {
     Write-Host "  Bridge source not found, skipping Bridge installation" -ForegroundColor Yellow
 } else {
     try {
+        # Stop the watchdog first (it would respawn the Bridge mid-copy), then the
+        # running Bridge, so its files aren't locked while we replace them.
+        if (Unregister-BridgeWatchdog) {
+            Write-Host "  Stopped watchdog task (re-registered after install)" -ForegroundColor DarkGray
+        }
+        Stop-BridgeProcess | Out-Null
         if (Test-Path $bridgeDst) {
             Remove-Item $bridgeDst -Recurse -Force
         }
@@ -115,10 +128,30 @@ if (-not (Test-Path $bridgeSrc)) {
         $nodeVersion = & $nodePath --version 2>&1
         Write-Host "  Node.js version: $nodeVersion" -ForegroundColor Green
 
-        Install-NpmDependencies -BridgeDir $bridgeDst -NodePath $nodePath
+        $npmOk = Install-NpmDependencies -BridgeDir $bridgeDst -NodePath $nodePath
 
         $vbsPath = New-BridgeVbsLauncher -NodePath $nodePath -BridgeDir $bridgeDst
-        New-BridgeStartupShortcut -VbsPath $vbsPath -BridgeDir $bridgeDst
+
+        # [8/10] Guided setup: printer connection, Spoolman, remote access
+        Write-Host ""
+        Write-Host "  [8/10] Setting up the Bridge..." -ForegroundColor White
+        if ($npmOk) {
+            & $nodePath "$bridgeDst\setup-wizard.js"
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "  [!] Setup did not finish - run configure.bat any time to try again." -ForegroundColor Yellow
+            }
+        } else {
+            Write-Host "  Skipped (npm dependencies missing). Run configure.bat after fixing npm." -ForegroundColor Yellow
+        }
+        Write-Host ""
+        $autoStart = Read-Host "  Start the Bridge automatically when you log in to Windows? (Y/n)"
+        $script:bridgeAutoStart = ($autoStart -eq "" -or $autoStart -eq "Y" -or $autoStart -eq "y")
+        if ($script:bridgeAutoStart) {
+            New-BridgeStartupShortcut -VbsPath $vbsPath -BridgeDir $bridgeDst
+        } else {
+            Remove-BridgeStartupShortcut | Out-Null
+            Write-Host "  Auto-start off. Re-run install.bat or configure.bat to start it again." -ForegroundColor DarkGray
+        }
 
         $legacyConfig = "$pkgDir\bridge\bridge_config.json"
         if (Test-Path $legacyConfig) {
@@ -132,13 +165,13 @@ if (-not (Test-Path $bridgeSrc)) {
     }
 }
 
-Write-Host "  [8/9] Verifying..." -ForegroundColor White
+Write-Host "  [9/10] Verifying..." -ForegroundColor White
 $vendorOk = Test-Path "$bambuDir\resources\profiles\Snapmaker.json"
 $u1Ok = Test-Path "$bambuDir\resources\profiles\Snapmaker\machine\Snapmaker U1.json"
 $processOk = Test-Path "$bambuDir\resources\profiles\Snapmaker\process\0.20 Standard @Snapmaker U1.json"
 $filamentOk = Test-Path "$bambuDir\resources\profiles\Snapmaker\filament\Snapmaker PLA Basic @U1.json"
 $bblFilamentOk = Test-Path "$bambuDir\resources\profiles\Snapmaker\filament\Bambu PLA Basic @U1.json"
-$bridgeOk = Test-Path "$bambuDir\bridge\server.js"
+$bridgeOk = (Test-Path "$bambuDir\bridge\server.js") -and (Test-Path "$bambuDir\bridge\node_modules\express")
 
 if ($vendorOk -and $u1Ok -and $processOk -and $filamentOk) {
     Write-Host "  Profile verification passed!" -ForegroundColor Green
@@ -154,46 +187,49 @@ if ($vendorOk -and $u1Ok -and $processOk -and $filamentOk) {
 if ($bridgeOk) {
     Write-Host "  Bridge Server (Node.js): installed" -ForegroundColor Green
 } else {
-    Write-Host "  Bridge Server: not installed" -ForegroundColor Yellow
+    Write-Host "  Bridge Server: NOT installed correctly (files or npm dependencies missing - see above)" -ForegroundColor Red
 }
 
-Write-Host "  [9/9] Starting Bridge Server..." -ForegroundColor White
+Write-Host "  [10/10] Starting Bridge Server..." -ForegroundColor White
 $vbsPath = "$env:APPDATA\BambuStudio-Bridge\start-hidden.vbs"
 if (Test-Path $vbsPath) {
     Start-BridgeAndWait -VbsPath $vbsPath -BambuDir $bambuDir -StopExistingFirst | Out-Null
 
-    # Register watchdog scheduled task (auto-restart bridge if it crashes)
-    try {
-        Register-BridgeWatchdog -BridgeDir $bridgeDst | Out-Null
-    } catch {
-        Write-Host "  [!] Watchdog task registration failed: $_" -ForegroundColor Yellow
+    # Watchdog (restarts the Bridge if it crashes) only makes sense with auto-start on
+    if ($script:bridgeAutoStart -ne $false) {
+        try {
+            Register-BridgeWatchdog -BridgeDir $bridgeDst | Out-Null
+        } catch {
+            Write-Host "  [!] Watchdog task registration failed: $_" -ForegroundColor Yellow
+        }
     }
 } else {
     Write-Host "  Bridge launcher not found, skipping auto-start" -ForegroundColor Yellow
 }
 
 Write-Host ""
-Write-Host "  ======================================================" -ForegroundColor Green
-Write-Host "    Installation Successful!" -ForegroundColor Green
-Write-Host "  ======================================================" -ForegroundColor Green
+if ($bridgeOk -and $vendorOk -and $u1Ok) {
+    Write-Host "  ======================================================" -ForegroundColor Green
+    Write-Host "    Installation Successful!" -ForegroundColor Green
+    Write-Host "  ======================================================" -ForegroundColor Green
+} else {
+    Write-Host "  ======================================================" -ForegroundColor Yellow
+    Write-Host "    Installed with problems - see the red messages above" -ForegroundColor Yellow
+    Write-Host "  ======================================================" -ForegroundColor Yellow
+}
 Write-Host ""
 Write-Host "  Installed:" -ForegroundColor White
 Write-Host "    - Snapmaker U1 profiles -> BambuStudio" -ForegroundColor Green
 Write-Host "    - Bridge Server (Node.js) -> $bambuDir\bridge\" -ForegroundColor Green
-Write-Host "    - Auto-start -> Windows Startup" -ForegroundColor Green
+if ($script:bridgeAutoStart -ne $false) { Write-Host "    - Auto-start -> Windows Startup" -ForegroundColor Green }
 Write-Host ""
 Write-Host "  Next steps:" -ForegroundColor White
 Write-Host "    1. Start BambuStudio" -ForegroundColor White
 Write-Host "    2. Add Printer -> Snapmaker -> Snapmaker U1" -ForegroundColor DarkGray
 Write-Host "    3. Slice and click Print -> native dialog will appear" -ForegroundColor DarkGray
 Write-Host ""
-Write-Host "  Bridge auto-detects your printer via mDNS (no manual IP needed)." -ForegroundColor DarkGray
-Write-Host "  If auto-detection fails, open http://127.0.0.1:13628 in browser to configure." -ForegroundColor DarkGray
-Write-Host ""
-Write-Host "  Using BambuStudio AWAY from home? Open http://127.0.0.1:13628 ->" -ForegroundColor DarkGray
-Write-Host "  gear icon -> Connection, and point it at your home Bridge (Tailscale)." -ForegroundColor DarkGray
-Write-Host ""
-Write-Host "  Bridge Server runs automatically on login." -ForegroundColor DarkGray
-Write-Host "  Config stored in: %APPDATA%\BambuStudio-Bridge\" -ForegroundColor DarkGray
+Write-Host "  Change settings later: run configure.bat, or open http://127.0.0.1:13628" -ForegroundColor DarkGray
+Write-Host "  (gear icon for the printer connection, Spools for Spoolman)." -ForegroundColor DarkGray
+Write-Host "  Settings are stored in: %APPDATA%\BambuStudio-Bridge\" -ForegroundColor DarkGray
 Write-Host ""
 Read-Host "Press Enter to exit"

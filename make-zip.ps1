@@ -9,6 +9,7 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $topItems = @(
     "install.ps1", "install.bat", "install-common.psm1",
+    "configure.ps1", "configure.bat", "configure.sh",
     "reinstall.ps1", "reinstall.bat",
     "uninstall.ps1", "uninstall.bat",
     "install.sh", "reinstall.sh", "uninstall.sh",
