@@ -1,4 +1,4 @@
-# Snapmaker U1 BambuStudio Compatibility Pack v5.49.1
+# Snapmaker U1 BambuStudio Compatibility Pack v5.50.0
 
 > Fork of [VitasGuo/BambuStudio-SnapmakerU1-Compat](https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat), English-only, with Spoolman filament tracking and security hardening. See [traps.md](traps.md) for the pitfalls log (symptom → cause → fix).
 
@@ -320,12 +320,25 @@ Note: direct-connection mode requires the Windows Firewall to allow node.exe inb
 | Spoolman filament tracking | ✅ Per-toolhead usage recorded when a print ends | ✅ (only if Moonraker has `[spoolman]`) |
 | G-code conversion | ✅ BambuStudio→OrcaSlicer | ❌ |
 
+### Build Plates
+
+BambuStudio only lets you pick the plate type for Bambu Lab printers — for every other printer it always slices for **Textured PEI** and greys the setting out. The Bridge works around this at print time: the print dialog (both the Device tab one and the desktop pop-up) has a **Build plate** choice listing the plates every filament in the print supports, with the bed temperature for each. Pick another plate and the Bridge rewrites the bed temperatures from the filament profile's values for that plate, adds the Z offset the U1 uses for the smooth (High Temp) PEI plate, and re-uploads the file before printing. Your last choice becomes the default.
+
+### Sync Loaded Filaments to BambuStudio
+
+**Filament → Sync to slicer** reads what's loaded on each toolhead (type, brand, colour), picks the matching "@U1" filament preset, and saves them as BambuStudio's filament 1–4. BambuStudio has no sync button for non-Bambu printers and only reads its filament list at startup, so:
+
+- if BambuStudio is closed, the filaments are saved straight away;
+- if it's open (you clicked from the Device tab), they're saved the moment you close it — reopen it and filaments 1–4 match toolheads 1–4.
+
+Projects opened from a .3mf keep their own filaments. Your previous settings are kept in `BambuStudio.conf.bridge-backup`.
+
 ### Spoolman Filament Tracking
 
 The stock U1 firmware doesn't let you add `[spoolman]` to `moonraker.conf`, so the Bridge does the bookkeeping itself:
 
 1. Open the WebUI → **Spools** (or `http://127.0.0.1:13628/spoolman`), enter your Spoolman URL (e.g. `http://192.168.1.50:7912`), click **Test**, tick **Record filament usage**, and **Save**.
-2. Pick the spool loaded on each of the four toolheads. The page also shows what the printer reports as loaded, to help you match them.
+2. Each toolhead's spool is picked automatically from what the printer reports as loaded (same material, closest colour), and updated when you swap filament. Pick a spool by hand to override, or click **Match from printer** to re-match all four.
 3. Print as usual. When the print ends, the Bridge records the filament each toolhead used against its spool.
 
 How usage is calculated:
@@ -381,6 +394,7 @@ A: This was fixed in v5.18.1; the install script no longer deletes user-defined 
 
 ## Version History
 
+- **v5.50.0** (2026-12-02) - Build plate choice in the print dialog (BambuStudio locks third-party printers to Textured PEI; the Bridge re-targets bed temperatures and the smooth-plate Z offset); **Sync to slicer** puts the filaments loaded on the U1 into BambuStudio's filament list; Spoolman spools follow what the printer reports as loaded; Spools opens inside the Bridge window with the sidebar
 - **v5.49.1** (2026-12-02) - Windows installer window no longer disappears right after the administrator prompt (it was being started hidden); installer errors are now shown and logged to `%TEMP%\snapmaker-u1-installer.log`; downloaded files are unblocked automatically; release workflow fixed
 - **v5.49.0** (2026-12-02, first release of this fork) - Graphical Windows installer (`install.bat`; text mode in `install-console.bat`); guided setup in the installers (printer search/test, Spoolman with spool picker, access, auto-start) + `configure.bat`/`configure.sh`; installer stops the old Bridge and watchdog before replacing files and reports npm failures; watchdog fixed (it failed to parse on Windows PowerShell 5.1 and assumed C:\\Program Files); English-only (Chinese docs and UI removed); AI Lab removed (G-code conversion kept as `gcode_convert.js`; old AI settings and API key are dropped from the config on next save); Spoolman filament tracking (`/spoolman`); security hardening (cross-site + DNS-rebinding guards, path-traversal fix in G-code file endpoints, G-code injection validation, zenity without a shell, API key redacted from debug export); log rotation at 10 MB; no self-respawn under systemd; install.sh detects npm failures
 - **v5.48.0** (2026-10-08) - Fixed 8+ color project filament mapping showing only the first 4 slots (traps.md #164): the G-code slots in the webui.html print-confirm dialog are now dynamic — rendered according to the actual slot count in the metadata (supports 8+ color BambuStudio projects); mapping rows show only the colors **actually used** by the gcode (`filament_used_mm>0` filter, falling back to showing all typed slots when no usage data exists); physical slots remain 4 (U1 is a four-head machine); also fixed two issues — auto-match grabbing physical slots for unused slots, and `SET_PRINT_USED_EXTRUDERS` mislabeling unused physical heads; version numbers fully unified (fixed version numbers missed in webui.html/install scripts in v5.47.0)

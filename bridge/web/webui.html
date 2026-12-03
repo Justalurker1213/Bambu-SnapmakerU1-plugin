@@ -227,7 +227,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .bridge-offline-bar button{background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:4px 12px;cursor:pointer;font-size:12px;white-space:nowrap}
 .bridge-offline-bar button:hover{background:rgba(255,255,255,0.35)}
 </style>
-<link rel="stylesheet" href="gcvt.css?v=5.49.1">
+<link rel="stylesheet" href="gcvt.css?v=5.50.0">
 </head>
 <body>
 <div class="bridge-offline-bar" id="offlineBar">
@@ -245,7 +245,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <div class="nav-item" data-tab="fluidd" onclick="switchTab('fluidd')" title="Fluidd Console"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><polyline points="16,9 11,14 16,19"/><line x1="8" y1="18" x2="8" y2="18"/></svg><span data-i18n="fluidd_console">Console</span></div>
 <div class="nav-item" data-tab="debug" onclick="switchTab('debug')" title="Debug Logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg><span data-i18n="debug_logs">Debug</span></div>
 <div class="nav-item" data-tab="gcvt" onclick="switchTab('gcvt')" title="G-code Convert"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg><span data-i18n="gcode_convert">Convert</span></div>
-<div class="nav-item" onclick="location.href='/spoolman'" title="Spoolman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg><span>Spools</span></div>
+<div class="nav-item" data-tab="spools" onclick="switchTab('spools')" title="Spoolman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg><span>Spools</span></div>
 <div class="nav-item" data-tab="about" onclick="switchTab('about')" title="About"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><span data-i18n="about">About</span></div>
 </div>
 </div>
@@ -442,6 +442,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <div class="panel-header">
 <span data-i18n="filament">Filament</span>
 <span class="spacer"></span>
+<button class="icon-btn" onclick="if(typeof openFilamentSync==='function')openFilamentSync()" title="Send loaded filaments to BambuStudio" style="width:auto;padding:0 8px;font-size:12px;gap:4px;display:inline-flex;align-items:center"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="width:16px;height:16px"><path d="M21 12a9 9 0 01-15.5 6.2L3 16"/><path d="M3 12a9 9 0 0115.5-6.2L21 8"/><polyline points="21 3 21 8 16 8"/><polyline points="3 21 3 16 8 16"/></svg>Sync to slicer</button>
 <button class="icon-btn" onclick="refreshFil()" title="Refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
 </div>
 <div class="panel-body">
@@ -570,6 +571,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 </div>
 </div>
 <div id="gcvt-content" style="display:none;width:100%;height:100%;overflow:hidden;"></div>
+<div id="spools-content" style="display:none;width:100%;height:100%;overflow:hidden;"><iframe id="spoolsFrame" title="Spoolman" style="width:100%;height:100%;border:0;display:block"></iframe></div>
 
 <script>
 document.addEventListener('click',function(e){
@@ -705,8 +707,10 @@ function switchTab(tab){
   $('debug-content').style.display=tab==='debug'?'flex':'none';
   $('about-content').style.display=tab==='about'?'block':'none';
   $('gcvt-content').style.display=tab==='gcvt'?'block':'none';
+  $('spools-content').style.display=tab==='spools'?'block':'none';
+  if(tab==='spools'){var fr=$('spoolsFrame');if(!fr.src||fr.src.indexOf('/spoolman')<0)fr.src='/spoolman?embedded=1';}
   if(tab==='debug') loadDebugLogs();
-  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.49.1';checkUpdate();}
+  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.50.0';checkUpdate();}
   if(tab==='gcvt') gcvtInit();
 }
 
@@ -995,6 +999,7 @@ html+='<div class="modal-section"><h3>'+t('print_options')+'</h3>';
 html+='<div class="modal-opt-item"><input type="checkbox" id="optLevel" '+(task.auto_bed_leveling?'checked':'')+'><label for="optLevel">'+t('auto_level')+'</label></div>';
 html+='<div class="modal-opt-item"><input type="checkbox" id="optFlow" '+(task.flow_calibrate?'checked':'')+'><label for="optFlow">'+t('flow_calibrate')+'</label></div>';
 html+='<div class="modal-opt-item"><input type="checkbox" id="optTimelapse" '+(task.time_lapse_camera?'checked':'')+'><label for="optTimelapse">'+t('timelapse')+'</label></div>';
+html+='<div class="modal-opt-item" id="plateRow" style="display:none"><label for="optPlate" style="margin-right:8px">Build plate</label><select id="optPlate" style="flex:1;padding:4px 6px;border-radius:6px"></select></div>';
 html+='</div></div>';
 html+='<div class="modal-actions">';
 html+='<button class="modal-btn modal-btn-cancel" onclick="closePrintModal(true)">'+t('cancel')+'</button>';
@@ -1003,6 +1008,16 @@ html+='</div></div></div>';
 var old=document.getElementById('printModal');
 if(old)old.remove();
 document.body.insertAdjacentHTML('beforeend',html);
+// BambuStudio always slices this printer for Textured PEI; the Bridge can
+// re-target bed temperatures to the plate actually on the printer.
+bridgeGET('/api/bridge/plate_options?filename='+encodeURIComponent(name),function(d){
+if(!d||!d.ok||!d.plates)return;
+var avail=d.plates.filter(function(p){return p.available;});
+if(!avail.length)return;
+var sel=document.getElementById('optPlate');if(!sel)return;
+sel.innerHTML=avail.map(function(p){return '<option value="'+escHtml(p.id)+'"'+(p.id===d.default?' selected':'')+'>'+escHtml(p.name)+(p.bedTemp?' (bed '+p.bedTemp+'\u00b0C)':'')+'</option>';}).join('');
+document.getElementById('plateRow').style.display='flex';
+});
 // Async check gcode format (BambuStudio vs OrcaSlicer) — Range download first 32KB
 bridgeGET('/api/gcode/check_format?path='+encodeURIComponent(name),function(d){
 var fmtEl=document.getElementById('gcodeFormatInfo');
@@ -1105,6 +1120,8 @@ auto_bed_leveling:document.getElementById('optLevel').checked,
 flow_calibrate:document.getElementById('optFlow').checked,
 time_lapse_camera:document.getElementById('optTimelapse').checked
 };
+var plateSel=document.getElementById('optPlate');
+var plateType=(plateSel&&document.getElementById('plateRow').style.display!=='none')?plateSel.value:'';
 var mapTable=[];
 for(var rr=0;rr<mapRowIdx.length;rr++){
 var i=mapRowIdx[rr];
@@ -1114,13 +1131,13 @@ console.log('[Print] opts:',JSON.stringify(opts),'filamentMap:',JSON.stringify(f
 bridgeGET('/api/bridge/pending_print',function(d){
 if(d&&d.filename){
 console.log('[Print] pending_print path, filename:',d.filename);
-bridgePOST('/api/bridge/confirm_print',Object.assign({},opts,{extruder_map_table:JSON.stringify(mapTable)}),function(r){
+bridgePOST('/api/bridge/confirm_print',Object.assign({},opts,{extruder_map_table:JSON.stringify(mapTable),plate_type:plateType}),function(r){
 if(r&&r.error){alert(t('print_failed')+': '+r.error);btn.disabled=false;btn.textContent=t('start_print');}
 else{closePrintModal();switchJobTab(0);}
 });
 }else{
 console.log('[Print] start_local_print path, file:',pendingFilePath);
-bridgePOST('/api/bridge/start_print',{path:pendingFilePath,auto_bed_leveling:opts.auto_bed_leveling?1:0,flow_calibrate:opts.flow_calibrate?1:0,time_lapse_camera:opts.time_lapse_camera?1:0,extruder_map_table:JSON.stringify(mapTable)},function(r){
+bridgePOST('/api/bridge/start_print',{path:pendingFilePath,auto_bed_leveling:opts.auto_bed_leveling?1:0,flow_calibrate:opts.flow_calibrate?1:0,time_lapse_camera:opts.time_lapse_camera?1:0,extruder_map_table:JSON.stringify(mapTable),plate_type:plateType},function(r){
 if(r&&r.error){alert(t('print_failed')+': '+r.error);btn.disabled=false;btn.textContent=t('start_print');}
 else{closePrintModal();switchJobTab(0);}
 });
@@ -1453,8 +1470,8 @@ function applyPrinterConfig(){
 }
 
 </script>
-<script src="gcvt.js?v=5.49.1"></script>
-<script src="device_extras.js?v=5.49.1"></script>
+<script src="gcvt.js?v=5.50.0"></script>
+<script src="device_extras.js?v=5.50.0"></script>
 </body>
 </html>
 

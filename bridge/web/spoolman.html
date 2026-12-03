@@ -22,7 +22,7 @@ button{padding:9px 16px;border:none;border-radius:8px;background:#0f8bff;color:#
 button.secondary{background:#2a3555}
 button:disabled{opacity:.5;cursor:not-allowed}
 .check{display:flex;align-items:center;gap:8px;font-size:14px;color:#ccc;margin:12px 0 0}
-.tool{display:grid;grid-template-columns:110px 1fr;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #243052}
+.tool{display:grid;grid-template-columns:170px 1fr;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #243052}
 .tool:first-of-type{border-top:none}
 .tool .name{font-weight:600}
 .tool .loaded{font-size:12px;color:#888;margin-top:2px}
@@ -34,12 +34,22 @@ th,td{text-align:left;padding:6px 4px;border-bottom:1px solid #243052;vertical-a
 th{color:#888;font-weight:500}
 .muted{color:#777}
 a{color:#0f8bff}
+.topbar{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+.back{display:inline-flex;align-items:center;gap:6px;padding:7px 14px;border-radius:8px;background:#2a3555;color:#e0e0e0;text-decoration:none;font-size:14px;font-weight:600}
+.back:hover{background:#34416a}
+body.embedded .topbar{display:none}
+.badge{display:inline-block;font-size:11px;padding:1px 7px;border-radius:9px;margin-left:6px;vertical-align:middle}
+.badge.auto{background:rgba(76,175,80,.15);color:#4caf50}
+.badge.nomatch{background:rgba(255,152,0,.15);color:#ff9800}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.card-head h2{margin:0}
 </style>
 </head>
 <body>
 <main>
+  <div class="topbar"><a class="back" href="/">&#8592; Back to Bridge</a></div>
   <h1>Spoolman</h1>
-  <p class="sub">The Bridge records filament used by each U1 toolhead in <a href="https://github.com/Donkie/Spoolman" target="_blank" rel="noopener">Spoolman</a> when a print finishes. Cancelled prints are prorated. <a href="/">← Back to Bridge</a></p>
+  <p class="sub">The Bridge records filament used by each U1 toolhead in <a href="https://github.com/Donkie/Spoolman" target="_blank" rel="noopener">Spoolman</a> when a print finishes. Cancelled prints are prorated.</p>
 
   <section class="card">
     <h2>Connection</h2>
@@ -50,11 +60,13 @@ a{color:#0f8bff}
     </div>
     <label class="check"><input type="checkbox" id="enabled"> Record filament usage in Spoolman</label>
     <label class="check"><input type="checkbox" id="autoTrack"> Also track prints started from the printer screen or Snapmaker app</label>
+    <label class="check"><input type="checkbox" id="autoMatch"> Pick each toolhead's spool from what the printer reports as loaded</label>
     <div class="row" style="margin-top:14px"><button class="shrink" id="saveBtn">Save</button><div class="msg" id="connMsg"></div></div>
   </section>
 
   <section class="card">
-    <h2>Spool on each toolhead</h2>
+    <div class="card-head"><h2>Spool on each toolhead</h2><button class="secondary shrink" id="matchBtn">Match from printer</button></div>
+    <div class="sub" style="margin:-4px 0 8px">When the loaded filament changes, the spool with the same material and closest colour is picked. Choose a spool by hand to override.</div>
     <div id="tools"></div>
     <div class="msg" id="toolMsg"></div>
   </section>
@@ -120,7 +132,11 @@ function renderTools() {
     var spool = spools.filter(function (s) { return String(s.id) === String(assigned[t]); })[0];
     var sw = spool && spool.color ? '<span class="swatch" style="background:' + esc(spool.color) + '"></span>' : "";
     var l = loaded[t];
-    html += '<div class="tool"><div><div class="name">' + sw + "Toolhead " + (t + 1) + '</div>' +
+    var aa = (state && state.autoAssigned) ? state.autoAssigned[t] : null;
+    var badge = "";
+    if (aa && aa.spool && String(aa.spool) === String(assigned[t])) badge = '<span class="badge auto">matched</span>';
+    else if (aa && aa.unmatched && l && l !== "empty") badge = '<span class="badge nomatch">no matching spool</span>';
+    html += '<div class="tool"><div><div class="name">' + sw + "Toolhead " + (t + 1) + badge + '</div>' +
       (l ? '<div class="loaded">Printer: ' + esc(l) + "</div>" : "") +
       '</div><select data-tool="' + t + '">' + opts + "</select></div>";
   }
@@ -145,6 +161,7 @@ function renderStatus() {
   if (document.activeElement !== $("url")) $("url").value = c.url || "";
   $("enabled").checked = c.enabled;
   $("autoTrack").checked = c.autoTrack;
+  $("autoMatch").checked = c.autoMatch;
 
   var warn = "";
   if (state.moonrakerHasSpoolman) warn = '<p class="warn">The printer\'s Moonraker has its own Spoolman integration, so the Bridge skips reporting to avoid counting twice.</p>';
@@ -206,13 +223,25 @@ $("testBtn").onclick = function () {
 };
 
 $("saveBtn").onclick = function () {
-  api("config", { url: $("url").value.trim(), enabled: $("enabled").checked ? 1 : 0, autoTrack: $("autoTrack").checked ? 1 : 0 })
+  api("config", { url: $("url").value.trim(), enabled: $("enabled").checked ? 1 : 0, autoTrack: $("autoTrack").checked ? 1 : 0, autoMatch: $("autoMatch").checked ? 1 : 0 })
     .then(function (s) { state = s; renderStatus(); setMsg($("connMsg"), "Saved", "ok"); return loadSpools(); })
     .catch(function (e) { setMsg($("connMsg"), e.message, "err"); });
 };
 
+$("matchBtn").onclick = function () {
+  setMsg($("toolMsg"), "Matching…");
+  api("match").then(function (s) {
+    state = s; renderStatus(); renderTools();
+    var n = (s.changed || []).length;
+    setMsg($("toolMsg"), n ? ("Updated " + n + " toolhead" + (n > 1 ? "s" : "") + " from the printer") : "Already up to date", "ok");
+  }).catch(function (e) { setMsg($("toolMsg"), e.message, "err"); });
+};
+
+// Inside the Bridge window (iframe) the page has no Back button of its own.
+if (/[?&]embedded=1/.test(location.search) || window.self !== window.top) document.body.classList.add("embedded");
+
 refresh().then(function () { renderTools(); loadSpools(); loadPrinterFilaments(); });
-setInterval(refresh, 15000);
+setInterval(function () { refresh().then(function () { if (!document.activeElement || document.activeElement.tagName !== "SELECT") renderTools(); }); }, 15000);
 </script>
 </body>
 </html>
