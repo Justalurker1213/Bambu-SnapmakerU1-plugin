@@ -1654,27 +1654,6 @@ app.get("/api/gcode/open_folder.js", async (req, res) => {
   sendJsonp(req, res, { ok: true, path: gcodeDir });
 });
 
-// Detect BambuStudio vs OrcaSlicer format of a file on the printer from its first 32 KB.
-app.get("/api/gcode/check_format.js", async (req, res) => {
-  try {
-    const filePath = req.query.path;
-    if (!filePath) throw new Error("path parameter required");
-    if (!hasUpstreamTarget()) throw new Error("No printer configured");
-    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    const r = await moonrakerFetch(`/server/files/gcodes/${encodedPath}`, { headers: { Range: "bytes=0-32767" } });
-    if (!r.ok && r.status !== 206) throw new Error(`Moonraker download failed: ${r.status}`);
-    const head = Buffer.from(await r.arrayBuffer()).toString("utf-8");
-    let format = "unknown";
-    if (head.includes("; FEATURE:")) format = "bambu";
-    else if (head.includes(";TYPE:")) format = "orca";
-    sendJsonp(req, res, { ok: true, format });
-  } catch (e) {
-    log("ERROR", `check_format error: ${e.message}`);
-    sendJsonp(req, res, { ok: false, error: errMsg(e) });
-  }
-});
-
-
 app.post("/api/files/local", handleUploadWithConfirm);
 
 function wcPath(req) {
