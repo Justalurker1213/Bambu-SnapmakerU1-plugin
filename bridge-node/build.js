@@ -3,6 +3,7 @@ const path = require("path");
 const fs = require("fs");
 
 const OUT_DIR = path.join(__dirname, "dist");
+const SRC_PKG = require("./package.json");
 const WEB_DIR = path.resolve(__dirname, "..", "bridge", "web");
 
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -15,7 +16,7 @@ build({
   outfile: path.join(OUT_DIR, "server.js"),
   format: "cjs",
   banner: {
-    js: "// BambuStudio Bridge v5.46.0 - Bundled\n",
+    js: `// BambuStudio Bridge v${SRC_PKG.version} - Bundled\n`,
   },
   external: [
     "bonjour-service",
@@ -31,11 +32,12 @@ build({
 
   const pkg = {
     name: "bambustudio-bridge",
-    version: "5.46.0",
+    version: SRC_PKG.version,
     main: "server.js",
     type: "commonjs",
     scripts: { start: "node server.js" },
-    dependencies: {},
+    // bonjour-service is left external by esbuild, so dist/ must install it
+    dependencies: { "bonjour-service": SRC_PKG.dependencies["bonjour-service"] },
   };
   fs.writeFileSync(path.join(OUT_DIR, "package.json"), JSON.stringify(pkg, null, 2));
 

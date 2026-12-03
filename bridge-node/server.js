@@ -11,6 +11,8 @@ const fetch = require("node-fetch");
 const compression = require("compression");
 const { showPrintDialog, cancelActiveDialog } = require("./dialog");
 const { isLocalRequest } = require("./netUtils");
+const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable } = require("./security");
+const spoolman = require("./spoolman");
 const sliceAgent = require("./slice_agent");
 
 const BRIDGE_VERSION = "5.48.0";
@@ -50,7 +52,10 @@ const WEB_DIR = fs.existsSync(path.join(__dirname, "web", "webui.html"))
   ? path.join(__dirname, "web")
   : path.join(PROJECT_DIR, "bridge", "web");
 
-let printerConfig = { host: "", port: 80, apikey: "", mode: "webui", bind: "127.0.0.1", upstream: "" };
+// allowedHosts: extra Host names the Bridge may be addressed by (IPs, localhost,
+// *.ts.net, *.local, *.lan and this machine's hostname are always allowed);
+// ["*"] turns the Host/cross-site guard off. spoolman: see spoolman.js.
+let printerConfig = { host: "", port: 80, apikey: "", mode: "webui", bind: "127.0.0.1", upstream: "", allowedHosts: [], spoolman: {} };
 let aiConfig = { provider: "", model: "", apiKey: "", customBaseUrl: "" };
 let pendingPrintFile = "";
 let camMonitorActive = false;
@@ -210,14 +215,46 @@ async function getTailscaleInfo() {
   return info;
 }
 
-const logStream = fs.createWriteStream(LOG_FILE, { flags: "a", encoding: "utf-8" });
+// Every request is logged, so bridge.log grows without bound on a machine that
+// stays up for weeks. Rotate at 10 MB, keeping one previous file (bridge.log.1).
+const LOG_MAX_BYTES = 10 * 1024 * 1024;
+let logBytes = 0;
+function openLogStream() {
+  try {
+    if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > LOG_MAX_BYTES) {
+      try { fs.rmSync(`${LOG_FILE}.1`, { force: true }); } catch (_) {}
+      fs.renameSync(LOG_FILE, `${LOG_FILE}.1`);
+    }
+    logBytes = fs.existsSync(LOG_FILE) ? fs.statSync(LOG_FILE).size : 0;
+  } catch (_) {
+    logBytes = 0; // rename failed (file locked on Windows) — retry after another 10 MB
+  }
+  return fs.createWriteStream(LOG_FILE, { flags: "a", encoding: "utf-8" });
+}
+let logStream = openLogStream();
+let logRotating = false;
+const logPending = [];
 const debugLog = [];
 const DEBUG_LOG_MAX = 2000;
 
 function log(level, msg) {
   const ts = new Date().toISOString().replace("T", " ").replace("Z", "");
   const line = `${ts} [${level}] bridge: ${msg}`;
-  logStream.write(line + "\n");
+  if (logRotating) {
+    logPending.push(line);
+  } else {
+    logStream.write(line + "\n");
+    logBytes += Buffer.byteLength(line) + 1;
+    if (logBytes > LOG_MAX_BYTES) {
+      // Close first, then rename — Windows cannot rename a file that is open.
+      logRotating = true;
+      logStream.end(() => {
+        logStream = openLogStream();
+        logRotating = false;
+        for (const l of logPending.splice(0)) logStream.write(l + "\n");
+      });
+    }
+  }
   debugLog.push(line);
   if (debugLog.length > DEBUG_LOG_MAX) debugLog.splice(0, debugLog.length - DEBUG_LOG_MAX);
   if (level === "ERROR") console.error(line);
@@ -264,6 +301,24 @@ async function moonrakerFetch(urlPath, options = {}) {
   return resp;
 }
 
+// ── Spoolman filament tracking (see spoolman.js) ──
+const spoolTracker = new spoolman.SpoolmanTracker({
+  getConfig: () => {
+    if (!printerConfig.spoolman || typeof printerConfig.spoolman !== "object") printerConfig.spoolman = {};
+    return printerConfig.spoolman;
+  },
+  saveConfig: () => saveConfig(),
+  stateFile: path.join(APPDATA_DIR, "spoolman_state.json"),
+  moonrakerFetch: (urlPath, options = {}, timeoutMs) => {
+    const baseUrl = getBaseUrl();
+    if (!baseUrl) return Promise.reject(new Error("No printer configured"));
+    const headers = { ...moonrakerHeaders(), ...(options.headers || {}) };
+    return fetchWithTimeout(`${baseUrl}${urlPath}`, { ...options, headers }, timeoutMs || MOONRAKER_TIMEOUT);
+  },
+  hasPrinter: () => hasUpstreamTarget(),
+  log: (level, msg) => log(level, msg),
+});
+
 function notifyWebui(event, data = {}) {
   const msg = JSON.stringify({
     jsonrpc: "2.0",
@@ -279,6 +334,56 @@ function notifyWebui(event, data = {}) {
 
 async function sendGcode(script) {
   return callMoonrakerJsonRpc("printer.gcode.script", { script });
+}
+
+const PRINT_OPTION_KEYS = ["auto_bed_leveling", "flow_calibrate", "time_lapse_camera"];
+const truthy = (v) => v === true || ["true", "1", "yes"].includes(String(v).toLowerCase());
+
+/**
+ * SDCARD_PRINT_FILE_WITH_PARAMETERS command for the native-dialog / POST paths.
+ * Only known option keys are accepted and the filename is validated, so request
+ * data can never inject extra G-code.
+ */
+function buildSdcardPrintScript(filename, options = {}) {
+  if (!isSafeGcodeFilename(filename)) throw new Error(`unsafe filename: ${JSON.stringify(filename)}`);
+  let script = `SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="${filename}"`;
+  for (const k of PRINT_OPTION_KEYS) {
+    if (options[k] !== undefined) script += ` ${k.toUpperCase()}=${truthy(options[k]) ? "1" : "0"}`;
+  }
+  return script;
+}
+
+/**
+ * Start a print the way the WebUI confirm flow does: apply BambuStudio's
+ * filament→toolhead map, set print preferences, then printer.print.start.
+ * `query` carries auto_bed_leveling / flow_calibrate / time_lapse_camera
+ * ("1" = on) and extruder_map_table (JSON [[slicerTool, physicalTool], ...]).
+ */
+async function startPrintWithOptions(filename, query, label) {
+  // filename goes to Moonraker as a JSON-RPC param (not G-code text), so it needs no escaping.
+  if (typeof filename !== "string" || !filename) throw new Error("filename required");
+  const bedLevel = query.auto_bed_leveling === "1" ? 1 : 0;
+  const flowCal = query.flow_calibrate === "1" ? 1 : 0;
+  const timelapse = query.time_lapse_camera === "1" ? 1 : 0;
+  let mapTable = [];
+  try {
+    mapTable = parseExtruderMapTable(query.extruder_map_table);
+  } catch (e) {
+    log("WARN", `extruder_map_table ignored: ${e.message}`);
+  }
+  log("INFO", `${label}: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)}`);
+  for (const [configExt, mapExt] of mapTable) {
+    await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
+  }
+  if (mapTable.length > 0) {
+    const usedExtruders = [...new Set(mapTable.map(([, m]) => m))].sort((a, b) => a - b);
+    await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(",")}`);
+  }
+  await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
+  const result = await callMoonrakerJsonRpc("printer.print.start", { filename });
+  log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
+  spoolTracker.beginJob(filename, mapTable, "bridge"); // async; never blocks the print
+  return result;
 }
 
 async function callMoonrakerJsonRpc(method, params = {}) {
@@ -338,6 +443,10 @@ async function callMoonrakerJsonRpc(method, params = {}) {
 const app = express();
 
 app.set("etag", false);
+// Block cross-site browser requests and DNS-rebinding Host names (security.js).
+// Runs before body parsing and every route: state-changing endpoints are plain
+// GETs (JSONP), so method-based CSRF protection would not cover them.
+app.use(requestGuard(() => printerConfig.allowedHosts, log));
 // v5.47.0: gzip responses ≥1KB for clients that send accept-encoding (the
 // upstream Bridge's node-fetch always does). Cuts cross-Tailscale transfer
 // of file listings / G-code text by ~70-80%. Already-compressed payloads
@@ -646,7 +755,8 @@ app.get("/api/bridge/debug/export", (req, res) => {
   content += `Version: ${BRIDGE_VERSION}\n`;
   content += `Time: ${new Date().toISOString()}\n`;
   content += `Connection: ${printerConfig.upstream ? `upstream bridge ${printerConfig.upstream}` : `printer ${printerConfig.host}:${printerConfig.port}`}\n`;
-  content += `Config: ${JSON.stringify(printerConfig, null, 2)}\n`;
+  // Redact secrets — users attach this export to public GitHub issues.
+  content += `Config: ${JSON.stringify({ ...printerConfig, apikey: printerConfig.apikey ? "<redacted>" : "" }, null, 2)}\n`;
   content += `Log file: ${LOG_FILE}\n`;
   content += `Web dir: ${WEB_DIR}\n`;
   content += `Bridge dir: ${BRIDGE_DIR}\n\n`;
@@ -664,17 +774,12 @@ app.post("/api/bridge/confirm_print", async (req, res) => {
   // Consumed via WebUI — close any lingering native desktop dialog
   cancelActiveDialog();
 
-  let script = `SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="${filename}"`;
-  for (const [k, v] of Object.entries(options)) {
-    const val = ["true", "1", "yes"].includes(String(v).toLowerCase()) ? "1" : "0";
-    script += ` ${k.toUpperCase()}=${val}`;
-  }
-
-  log("INFO", `Confirm print: ${script}`);
-
   try {
+    const script = buildSdcardPrintScript(filename, options);
+    log("INFO", `Confirm print: ${script}`);
     await sendGcode(script);
     log("INFO", `Print started: ${filename}`);
+    spoolTracker.beginJob(filename, [], "bridge");
     res.json({ started: true, filename });
   } catch (e) {
     log("ERROR", `Confirm print error: ${e.message}`);
@@ -701,78 +806,33 @@ app.get("/api/bridge/confirm_print.js", async (req, res) => {
     res.send(`${cb}(${JSON.stringify({ error: "no_pending_print" })});`);
     return;
   }
-  const bedLevel = req.query.auto_bed_leveling === "1" ? 1 : 0;
-  const flowCal = req.query.flow_calibrate === "1" ? 1 : 0;
-  const timelapse = req.query.time_lapse_camera === "1" ? 1 : 0;
-  let mapTable = [];
-  if (req.query.extruder_map_table) {
-    try {
-      if (req.query.extruder_map_table.length > 4096) throw new Error("extruder_map_table too large");
-      mapTable = JSON.parse(req.query.extruder_map_table);
-      if (!Array.isArray(mapTable)) throw new Error("extruder_map_table not an array");
-    } catch (e) { log("WARN", `extruder_map_table parse error: ${e.message}`); mapTable = []; }
-  }
   const filename = pendingPrintFile;
   pendingPrintFile = "";
   // Consumed via WebUI — close any lingering native desktop dialog
   cancelActiveDialog();
-  log("INFO", `Confirm print: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)}`);
+  res.type("application/javascript");
   try {
-    for (const [configExt, mapExt] of mapTable) {
-      await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
-    }
-    if (mapTable.length > 0) {
-      const usedExtruders = [...new Set(mapTable.map(([_, m]) => m))].sort();
-      await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(',')}`);
-    }
-    await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
-    const result = await callMoonrakerJsonRpc("printer.print.start", { filename: filename });
-    log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
-    res.type("application/javascript");
+    const result = await startPrintWithOptions(filename, req.query, "confirm_print");
     res.send(`${cb}(${JSON.stringify({ started: true, filename, result })});`);
   } catch (e) {
     log("ERROR", `confirm_print error: ${e.message}`);
-    res.type("application/javascript");
     res.send(`${cb}(${JSON.stringify({ error: e.message })});`);
   }
 });
 
 app.get("/api/bridge/start_print.js", async (req, res) => {
   const cb = req.query.cb || "callback";
-  const path = req.query.path;
-  if (!path) {
-    res.type("application/javascript");
+  const filePath = req.query.path;
+  res.type("application/javascript");
+  if (!filePath) {
     res.send(`${cb}(${JSON.stringify({ error: "path_required" })});`);
     return;
   }
-  const bedLevel = req.query.auto_bed_leveling === "1" ? 1 : 0;
-  const flowCal = req.query.flow_calibrate === "1" ? 1 : 0;
-  const timelapse = req.query.time_lapse_camera === "1" ? 1 : 0;
-  let mapTable = [];
-  if (req.query.extruder_map_table) {
-    try {
-      if (req.query.extruder_map_table.length > 4096) throw new Error("extruder_map_table too large");
-      mapTable = JSON.parse(req.query.extruder_map_table);
-      if (!Array.isArray(mapTable)) throw new Error("extruder_map_table not an array");
-    } catch (e) { log("WARN", `extruder_map_table parse error: ${e.message}`); mapTable = []; }
-  }
-  log("INFO", `start_print: path=${path} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)}`);
   try {
-    for (const [configExt, mapExt] of mapTable) {
-      await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
-    }
-    if (mapTable.length > 0) {
-      const usedExtruders = [...new Set(mapTable.map(([_, m]) => m))].sort();
-      await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(',')}`);
-    }
-    await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
-    const result = await callMoonrakerJsonRpc("printer.print.start", { filename: path });
-    log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ started: true, path, result })});`);
+    const result = await startPrintWithOptions(filePath, req.query, "start_print");
+    res.send(`${cb}(${JSON.stringify({ started: true, path: filePath, result })});`);
   } catch (e) {
     log("ERROR", `start_print error: ${e.message}`);
-    res.type("application/javascript");
     res.send(`${cb}(${JSON.stringify({ error: e.message })});`);
   }
 });
@@ -997,12 +1057,16 @@ app.get("/api/bridge/restart.js", (req, res) => {
   res.type("application/javascript");
   res.send(`${cb}(${JSON.stringify({ ok: true })});`);
   setTimeout(() => {
-    const child = require("child_process").spawn(
-      process.execPath,
-      [process.argv[1]],
-      { detached: true, stdio: "ignore", cwd: process.cwd() }
-    );
-    child.unref();
+    // Under systemd (Restart=always) the service manager restarts us; spawning
+    // our own child too would race it for the port (and get killed with the cgroup).
+    if (!process.env.INVOCATION_ID) {
+      const child = spawn(
+        process.execPath,
+        [process.argv[1]],
+        { detached: true, stdio: "ignore", cwd: process.cwd() }
+      );
+      child.unref();
+    }
     process.exit(0);
   }, 500);
 });
@@ -1011,7 +1075,7 @@ app.get("/api/bridge/scan", async (req, res) => {
   try {
     const { Bonjour } = require("bonjour-service");
     const bonjour = new Bonjour();
-    const timeout = parseInt(req.query.timeout) || 5;
+    const timeout = Math.min(Math.max(parseInt(req.query.timeout, 10) || 5, 1), 30);
     const found = [];
 
     const browser = bonjour.find({ type: "snapmaker" }, (service) => {
@@ -1146,6 +1210,15 @@ async function handleUploadWithConfirm(req, res) {
     if (uploadResp.status === 200 || uploadResp.status === 201) {
       const uploadedPath = respData?.result?.item?.path || file.originalFilename || "";
       log("INFO", `Uploaded: ${uploadedPath}, print_flag=${printFlag}`);
+      // We already hold the G-code in memory — compute per-tool usage now so
+      // Spoolman tracking doesn't need to download it back from the printer.
+      if (isGcode && spoolTracker.config().enabled) {
+        try {
+          spoolTracker.rememberUsage(uploadedPath, spoolman.parseToolUsage(fileContent.toString("utf-8")));
+        } catch (e) {
+          log("WARN", `Spoolman usage parse failed: ${e.message}`);
+        }
+      }
 
       if (printFlag && uploadedPath) {
         pendingPrintFile = uploadedPath;
@@ -1159,16 +1232,12 @@ async function handleUploadWithConfirm(req, res) {
             pendingPrintFile = "";
 
             if (dialogResult) {
-              let script = `SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="${uploadedPath}"`;
-              for (const k of ["auto_bed_leveling", "flow_calibrate", "time_lapse_camera"]) {
-                if (k in dialogResult) {
-                  script += ` ${k.toUpperCase()}=${dialogResult[k] ? "1" : "0"}`;
-                }
-              }
-              log("INFO", `Dialog confirmed, sending: ${script}`);
               try {
+                const script = buildSdcardPrintScript(uploadedPath, dialogResult);
+                log("INFO", `Dialog confirmed, sending: ${script}`);
                 await sendGcode(script);
                 log("INFO", `Print started after dialog: ${uploadedPath}`);
+                spoolTracker.beginJob(uploadedPath, [], "bridge");
               } catch (e) {
                 log("ERROR", `Failed to start print after dialog: ${e.message}`);
               }
@@ -1283,6 +1352,77 @@ async function proxyToMoonraker(req, res, targetPath) {
     return res.status(502).json({ error: e.message });
   }
 }
+
+// ─── Spoolman Endpoints ───
+// JSON over same-origin fetch (used by /spoolman). Writes are POST-only.
+
+app.get("/spoolman", (req, res) => {
+  const p = path.join(WEB_DIR, "spoolman.html");
+  if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: "allow" });
+  res.status(404).send("spoolman.html not found — re-run the installer");
+});
+
+app.get("/api/bridge/spoolman/status", (req, res) => {
+  res.json(spoolTracker.status());
+});
+
+app.post("/api/bridge/spoolman/config", (req, res) => {
+  const body = req.body || {};
+  const cfg = spoolTracker.config();
+  if (body.url !== undefined) {
+    const url = String(body.url).trim().replace(/\/+$/, "");
+    if (url && !/^https?:\/\//i.test(url)) return res.status(400).json({ error: "URL must start with http:// or https://" });
+    cfg.url = url;
+  }
+  if (body.enabled !== undefined) cfg.enabled = !!body.enabled;
+  if (body.autoTrack !== undefined) cfg.autoTrack = !!body.autoTrack;
+  if (body.force !== undefined) cfg.force = !!body.force;
+  saveConfig();
+  if (cfg.enabled) spoolTracker.start();
+  else spoolTracker.stop();
+  log("INFO", `Spoolman config saved: enabled=${cfg.enabled} url=${cfg.url}`);
+  res.json(spoolTracker.status());
+});
+
+app.post("/api/bridge/spoolman/assign", (req, res) => {
+  const body = req.body || {};
+  const tool = Number(body.tool);
+  if (!Number.isInteger(tool) || tool < 0 || tool > 15) return res.status(400).json({ error: "tool must be 0-15" });
+  const cfg = spoolTracker.config();
+  cfg.tools = { ...(cfg.tools || {}) };
+  const id = body.spool_id === null || body.spool_id === "" ? null : Number(body.spool_id);
+  if (id !== null && !(Number.isInteger(id) && id > 0)) return res.status(400).json({ error: "spool_id must be a positive integer or null" });
+  if (id === null) delete cfg.tools[tool];
+  else cfg.tools[tool] = id;
+  saveConfig();
+  log("INFO", `Spoolman: toolhead ${tool + 1} → ${id === null ? "none" : `spool #${id}`}`);
+  res.json(spoolTracker.status());
+});
+
+app.get("/api/bridge/spoolman/spools", async (req, res) => {
+  try {
+    const spools = await spoolTracker.client().listSpools();
+    res.json({ spools: (spools || []).map(spoolman.summarizeSpool) });
+  } catch (e) {
+    res.status(502).json({ error: e.message });
+  }
+});
+
+app.get("/api/bridge/spoolman/test", async (req, res) => {
+  try {
+    const url = req.query.url ? String(req.query.url).trim() : spoolTracker.config().url;
+    const info = await new spoolman.SpoolmanClient(url).info();
+    res.json({ ok: true, version: info && info.version });
+  } catch (e) {
+    res.json({ ok: false, error: e.message });
+  }
+});
+
+app.post("/api/bridge/spoolman/clear_job", (req, res) => {
+  spoolTracker.state.job = null;
+  spoolTracker._save();
+  res.json(spoolTracker.status());
+});
 
 // ─── AI Lab Endpoints ───
 function aiErrMsg(e) { return e.message || (e.cause && (e.cause.message || e.cause.code || String(e.cause))) || String(e); }
@@ -1706,7 +1846,7 @@ app.get("/api/ai/fetch_printer_gcode.js", async (req, res) => {
 // Open gcode folder in system file explorer
 app.get("/api/ai/open_gcode_folder.js", async (req, res) => {
   const cb = req.query.cb || "callback";
-  const gcodeDir = (sliceAgent.GCODE_DIR && sliceAgent.GCODE_DIR()) || path.join(osAppData, "ai-lab", "gcode");
+  const gcodeDir = (sliceAgent.GCODE_DIR && sliceAgent.GCODE_DIR()) || path.join(APPDATA_DIR, "ai-lab", "gcode");
   // Ensure directory exists
   if (!fs.existsSync(gcodeDir)) fs.mkdirSync(gcodeDir, { recursive: true });
   const err = await openPathExternally(gcodeDir);
@@ -1804,7 +1944,10 @@ function renderFallbackPage() {
 
 const server = http.createServer(app);
 
-const wss = new WebSocketServer({ server, path: "/websocket" });
+// Same Host/Origin policy as HTTP: a page on another site must not be able to
+// open this socket and send printer.gcode.script.
+const verifyClient = wsVerifyClient(() => printerConfig.allowedHosts, log);
+const wss = new WebSocketServer({ server, path: "/websocket", verifyClient });
 
 function handleWsConnection(ws) {
   bridgeWsClients.add(ws);
@@ -1905,6 +2048,10 @@ loadConfig();
 sliceAgent.setAppDataDir(path.join(APPDATA_DIR, "ai-lab"));
 sliceAgent.setRawPathCache(new Map());
 sliceAgent.setLogFn(log);
+if (spoolTracker.config().enabled) {
+  spoolTracker.start();
+  log("INFO", `Spoolman tracking enabled → ${spoolTracker.config().url}`);
+}
 log("INFO", `BambuStudio Bridge v${BRIDGE_VERSION} starting on port ${DEFAULT_PORT}`);
 if (printerConfig.upstream) log("INFO", `Cascade mode: forwarding to upstream bridge ${printerConfig.upstream}`);
 log("INFO", `Web dir: ${WEB_DIR}`);
@@ -1975,7 +2122,7 @@ server.listen(DEFAULT_PORT, listenHost, async () => {
 // (print_host = http://127.0.0.1:13628) continues to work unchanged.
 if (listenHost !== "127.0.0.1" && listenHost !== "0.0.0.0") {
   const loopbackServer = http.createServer(app);
-  const wssLoopback = new WebSocketServer({ server: loopbackServer, path: "/websocket" });
+  const wssLoopback = new WebSocketServer({ server: loopbackServer, path: "/websocket", verifyClient });
   wssLoopback.on("connection", handleWsConnection);
   loopbackServer.listen(DEFAULT_PORT, "127.0.0.1", () => {
     log("INFO", `Loopback listener on http://127.0.0.1:${DEFAULT_PORT} (local access)`);

@@ -310,6 +310,12 @@ async function testAiConnection(aiConfig) {
 // ─── G-code 文件管理 ───
 
 function getGcodePath(gcodeName) {
+  // Plain file names only: these names come from HTTP query params, and a
+  // "../" or absolute path would let a request read arbitrary files.
+  if (typeof gcodeName !== "string" || !gcodeName || gcodeName !== path.basename(gcodeName) ||
+      gcodeName === ".." || /[\\/\0]/.test(gcodeName)) {
+    return null;
+  }
   // First check AI Lab gcode dir
   const filePath = path.join(GCODE_DIR, gcodeName);
   if (fs.existsSync(filePath)) return filePath;
