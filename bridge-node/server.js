@@ -13,9 +13,11 @@ const { showPrintDialog, cancelActiveDialog } = require("./dialog");
 const { isLocalRequest } = require("./netUtils");
 const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable } = require("./security");
 const spoolman = require("./spoolman");
+const plate = require("./plate");
+const filamentSync = require("./filament_sync");
 const gcodeConvert = require("./gcode_convert");
 
-const BRIDGE_VERSION = "5.49.1";
+const BRIDGE_VERSION = "5.50.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;
@@ -370,7 +372,8 @@ async function startPrintWithOptions(filename, query, label) {
   } catch (e) {
     log("WARN", `extruder_map_table ignored: ${e.message}`);
   }
-  log("INFO", `${label}: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)}`);
+  log("INFO", `${label}: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)} plate=${query.plate_type || "-"}`);
+  if (query.plate_type) await retargetPlate(filename, String(query.plate_type));
   for (const [configExt, mapExt] of mapTable) {
     await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
   }
@@ -383,6 +386,57 @@ async function startPrintWithOptions(filename, query, label) {
   log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
   spoolTracker.beginJob(filename, mapTable, "bridge"); // async; never blocks the print
   return result;
+}
+
+// ── G-code files on the printer: small cache + re-upload (plate re-targeting) ──
+// The last uploads are kept in memory so changing the build plate at confirm
+// time doesn't need to download the file back from the printer.
+const gcodeCache = new Map(); // printer path -> Buffer
+function cacheGcode(printerPath, buf) {
+  if (!printerPath || !buf || buf.length > 300 * 1024 * 1024) return;
+  gcodeCache.delete(printerPath);
+  gcodeCache.set(printerPath, buf);
+  while (gcodeCache.size > 2) gcodeCache.delete(gcodeCache.keys().next().value);
+}
+
+async function getPrinterGcode(printerPath) {
+  if (gcodeCache.has(printerPath)) return gcodeCache.get(printerPath);
+  const encoded = String(printerPath).split("/").map(encodeURIComponent).join("/");
+  const r = await moonrakerFetch(`/server/files/gcodes/${encoded}`);
+  if (!r.ok) throw new Error(`Couldn't read ${printerPath} from the printer (HTTP ${r.status})`);
+  const buf = Buffer.from(await r.arrayBuffer());
+  cacheGcode(printerPath, buf);
+  return buf;
+}
+
+async function uploadGcodeToPrinter(printerPath, buf) {
+  const FD = require("form-data");
+  const form = new FD();
+  const dir = printerPath.includes("/") ? printerPath.slice(0, printerPath.lastIndexOf("/")) : "";
+  if (dir) form.append("path", dir);
+  form.append("file", buf, { filename: printerPath.slice(printerPath.lastIndexOf("/") + 1) });
+  const url = `${getBaseUrl()}/server/files/upload`;
+  const r = await fetch(url, { method: "POST", headers: { ...moonrakerHeaders(), ...form.getHeaders() }, body: form, agent: agentFor(url) });
+  if (r.status !== 200 && r.status !== 201) throw new Error(`Re-upload failed: HTTP ${r.status}`);
+  cacheGcode(printerPath, buf);
+}
+
+/**
+ * Re-target a G-code file on the printer to another build plate (see plate.js),
+ * then remember the choice as the default for next time.
+ */
+async function retargetPlate(printerPath, plateId) {
+  if (!plateId) return;
+  const buf = await getPrinterGcode(printerPath);
+  const result = plate.applyPlate(buf.toString("utf-8"), plateId);
+  if (result.changed) {
+    await uploadGcodeToPrinter(printerPath, Buffer.from(result.content, "utf-8"));
+    log("INFO", `Build plate: ${printerPath} re-targeted ${result.from} -> ${result.to}`);
+  }
+  if (printerConfig.plateType !== plateId) {
+    printerConfig.plateType = plateId;
+    saveConfig();
+  }
 }
 
 async function callMoonrakerJsonRpc(method, params = {}) {
@@ -766,6 +820,7 @@ app.post("/api/bridge/confirm_print", async (req, res) => {
   cancelActiveDialog();
 
   try {
+    if (options.plate_type) await retargetPlate(filename, String(options.plate_type));
     const script = buildSdcardPrintScript(filename, options);
     log("INFO", `Confirm print: ${script}`);
     await sendGcode(script);
@@ -1181,6 +1236,7 @@ async function handleUploadWithConfirm(req, res) {
     if (uploadResp.status === 200 || uploadResp.status === 201) {
       const uploadedPath = respData?.result?.item?.path || file.originalFilename || "";
       log("INFO", `Uploaded: ${uploadedPath}, print_flag=${printFlag}`);
+      if (isGcode) cacheGcode(uploadedPath, fileContent);
       // We already hold the G-code in memory — compute per-tool usage now so
       // Spoolman tracking doesn't need to download it back from the printer.
       if (isGcode && spoolTracker.config().enabled) {
@@ -1199,11 +1255,19 @@ async function handleUploadWithConfirm(req, res) {
           // Local request: confirmation pops the native desktop dialog (existing behavior)
           log("INFO", `Showing native dialog for: ${uploadedPath}`);
           try {
-            const dialogResult = await showPrintDialog(uploadedPath, getBaseUrl(), printerConfig.apikey);
+            let plateInfo = null;
+            if (isGcode) {
+              try {
+                const opts = plate.plateOptions(fileContent.toString("utf-8"));
+                plateInfo = { plates: opts.plates.filter((p) => p.available), default: defaultPlateFor(opts) };
+              } catch (_) {}
+            }
+            const dialogResult = await showPrintDialog(uploadedPath, getBaseUrl(), printerConfig.apikey, plateInfo);
             pendingPrintFile = "";
 
             if (dialogResult) {
               try {
+                if (dialogResult.plate_type) await retargetPlate(uploadedPath, dialogResult.plate_type);
                 const script = buildSdcardPrintScript(uploadedPath, dialogResult);
                 log("INFO", `Dialog confirmed, sending: ${script}`);
                 await sendGcode(script);
@@ -1324,6 +1388,66 @@ async function proxyToMoonraker(req, res, targetPath) {
   }
 }
 
+// ─── Build plate ───
+function defaultPlateFor(opts) {
+  const ok = (id) => opts.plates.some((p) => p.id === id && p.available);
+  if (printerConfig.plateType && ok(printerConfig.plateType)) return printerConfig.plateType;
+  return ok(opts.current) ? opts.current : (opts.plates.find((p) => p.available) || {}).id;
+}
+
+// ?filename=<path on printer> -> { current, default, plates: [{ id, name, available, bedTemp }] }
+app.get("/api/bridge/plate_options.js", async (req, res) => {
+  res.type("application/javascript");
+  const cb = req.query.cb || "callback";
+  try {
+    if (!req.query.filename) throw new Error("filename required");
+    const opts = plate.plateOptions((await getPrinterGcode(String(req.query.filename))).toString("utf-8"));
+    res.send(`${cb}(${JSON.stringify({ ok: true, ...opts, default: defaultPlateFor(opts) })});`);
+  } catch (e) {
+    res.send(`${cb}(${JSON.stringify({ ok: false, error: e.message })});`);
+  }
+});
+
+// ─── Sync loaded filaments into BambuStudio (filament_sync.js) ───
+const bambuFilamentSync = new filamentSync.FilamentSync((l, m) => log(l, m));
+
+async function loadedFilamentPlan() {
+  const r = await moonrakerFetch("/server/files/config/snapmaker/print_task.json");
+  if (!r.ok) throw new Error(`Couldn't read the printer's filament info (HTTP ${r.status})`);
+  const task = await r.json();
+  const presets = filamentSync.listU1FilamentPresets();
+  if (!presets.length) throw new Error("No Snapmaker U1 filament presets found — open BambuStudio once after installing");
+  return filamentSync.buildPlan(task, presets);
+}
+
+app.get("/api/bridge/filament_sync/preview.js", async (req, res) => {
+  res.type("application/javascript");
+  const cb = req.query.cb || "callback";
+  try {
+    const plan = await loadedFilamentPlan();
+    res.send(`${cb}(${JSON.stringify({ ok: true, plan, bambuRunning: await filamentSync.isBambuRunning(), confFound: filamentSync.bambuConfigDirs().length > 0, ...bambuFilamentSync.status() })});`);
+  } catch (e) {
+    res.send(`${cb}(${JSON.stringify({ ok: false, error: e.message })});`);
+  }
+});
+
+app.get("/api/bridge/filament_sync/apply.js", async (req, res) => {
+  res.type("application/javascript");
+  const cb = req.query.cb || "callback";
+  try {
+    const result = await bambuFilamentSync.request(await loadedFilamentPlan());
+    res.send(`${cb}(${JSON.stringify({ ok: true, ...result })});`);
+  } catch (e) {
+    res.send(`${cb}(${JSON.stringify({ ok: false, error: e.message })});`);
+  }
+});
+
+app.get("/api/bridge/filament_sync/cancel.js", (req, res) => {
+  bambuFilamentSync.cancel();
+  res.type("application/javascript");
+  res.send(`${req.query.cb || "callback"}(${JSON.stringify({ ok: true })});`);
+});
+
 // ─── Spoolman Endpoints ───
 // JSONP (GET .js) like the rest of the WebUI API: BambuStudio's WebView blocks
 // fetch/XHR but allows <script> loads. Cross-site use is blocked by requestGuard.
@@ -1355,6 +1479,7 @@ app.get("/api/bridge/spoolman/config.js", (req, res) => {
   const flag = (v) => v === "1" || v === "true";
   if (q.enabled !== undefined) cfg.enabled = flag(q.enabled);
   if (q.autoTrack !== undefined) cfg.autoTrack = flag(q.autoTrack);
+  if (q.autoMatch !== undefined) cfg.autoMatch = flag(q.autoMatch);
   if (q.force !== undefined) cfg.force = flag(q.force);
   saveConfig();
   if (cfg.enabled) spoolTracker.start();
@@ -1374,6 +1499,8 @@ app.get("/api/bridge/spoolman/assign.js", (req, res) => {
   cfg.tools = { ...(cfg.tools || {}) };
   if (id === null) delete cfg.tools[tool];
   else cfg.tools[tool] = id;
+  delete spoolTracker.state.autoAssigned[tool]; // picked by hand
+  spoolTracker._save();
   saveConfig();
   log("INFO", `Spoolman: toolhead ${tool + 1} → ${id === null ? "none" : `spool #${id}`}`);
   spoolmanJsonp(req, res, spoolTracker.status());
@@ -1395,6 +1522,16 @@ app.get("/api/bridge/spoolman/test.js", async (req, res) => {
     spoolmanJsonp(req, res, { ok: true, version: info && info.version });
   } catch (e) {
     spoolmanJsonp(req, res, { ok: false, error: e.message });
+  }
+});
+
+// Re-match every toolhead to the spool matching what the printer reports as loaded
+app.get("/api/bridge/spoolman/match.js", async (req, res) => {
+  try {
+    const r = await spoolTracker.syncFromPrinter(true);
+    spoolmanJsonp(req, res, { ...spoolTracker.status(), changed: r.changed, loaded: r.loaded });
+  } catch (e) {
+    spoolmanJsonp(req, res, { error: e.message });
   }
 });
 

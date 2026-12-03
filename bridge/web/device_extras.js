@@ -223,3 +223,57 @@ function pollPrinterErrors() {
 document.querySelectorAll('.fil-slot').forEach(function (el) { el.title = 'Click to edit this filament'; });
 setTimeout(pollPrinterErrors, 4000);
 setInterval(pollPrinterErrors, 30000);
+
+// ─── Sync loaded filaments to BambuStudio ───
+// BambuStudio has no "sync filaments" button for non-Bambu printers, and this
+// page can't talk to the slicer directly. The Bridge writes the loaded
+// filaments into BambuStudio's settings, which it reads when it starts.
+function openFilamentSync() {
+  closeFilamentSync();
+  document.body.insertAdjacentHTML('beforeend',
+    '<div class="modal-overlay" id="dxSyncModal" onclick="if(event.target===this)closeFilamentSync()">' +
+    '<div class="modal modal-dark"><h2>Sync filaments to BambuStudio</h2>' +
+    '<div class="modal-body dx-form" id="dxSyncBody"><div class="dx-note">Reading what\'s loaded on the printer…</div></div></div></div>');
+  bridgeGET('/api/bridge/filament_sync/preview', function (d) {
+    var body = $('dxSyncBody');
+    if (!body) return;
+    if (!d || !d.ok) {
+      body.innerHTML = '<div class="dx-note" style="color:#f44336">' + escHtml((d && d.error) || 'Bridge did not respond') + '</div>' +
+        '<div class="dx-actions"><button class="tbtn" onclick="closeFilamentSync()">Close</button></div>';
+      return;
+    }
+    var rows = d.plan.map(function (r) {
+      var sw = r.color ? '<span style="display:inline-block;width:14px;height:14px;border-radius:3px;border:1px solid #555;vertical-align:middle;margin-right:6px;background:' + escHtml(r.color) + '"></span>' : '';
+      var what = r.loaded ? (sw + escHtml([r.vendor, r.type, r.subtype].filter(Boolean).join(' '))) : '<span style="color:#888">empty</span>';
+      var preset = r.loaded ? (r.preset ? escHtml(r.preset) : '<span style="color:#ff9800">no matching U1 preset</span>') : '<span style="color:#888">kept as is</span>';
+      return '<tr><td style="padding:6px 8px 6px 0;white-space:nowrap">Filament ' + r.toolhead + '</td><td style="padding:6px 8px">' + what + '</td><td style="padding:6px 0;color:#bbb">' + preset + '</td></tr>';
+    }).join('');
+    var note = d.bambuRunning
+      ? 'BambuStudio is open, so the filaments are saved when you close it. Then reopen BambuStudio: filaments 1–4 will match toolheads 1–4.'
+      : 'BambuStudio is closed: the filaments are saved now and appear next time you open it.';
+    if (d.pending) note = 'A sync is already waiting for BambuStudio to close. Syncing again replaces it.';
+    body.innerHTML =
+      '<table style="width:100%;border-collapse:collapse;font-size:13px">' + rows + '</table>' +
+      '<div class="dx-note">' + note + ' Projects you open from a file keep their own filaments.</div>' +
+      '<div class="dx-actions"><button class="tbtn" onclick="closeFilamentSync()">Cancel</button>' +
+      '<button class="tbtn active" id="dxSyncGo" onclick="applyFilamentSync()">Sync</button></div>';
+  });
+}
+
+function closeFilamentSync() {
+  var m = $('dxSyncModal');
+  if (m) m.remove();
+}
+
+function applyFilamentSync() {
+  var btn = $('dxSyncGo');
+  if (btn) { btn.disabled = true; btn.textContent = 'Syncing…'; }
+  bridgeGET('/api/bridge/filament_sync/apply', function (d) {
+    if (!d || !d.ok) {
+      if (btn) { btn.disabled = false; btn.textContent = 'Sync'; }
+      return dxToast((d && d.error) || 'Sync failed');
+    }
+    closeFilamentSync();
+    dxToast(d.pending ? 'Saved for when BambuStudio closes — close and reopen it to load the filaments' : 'Done — open BambuStudio to see the filaments');
+  });
+}

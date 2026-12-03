@@ -163,7 +163,40 @@ $chkTimelapse = New-Object System.Windows.Forms.CheckBox -Property @{
   ForeColor = [System.Drawing.Color]::FromArgb(224, 224, 224)
 }
 $form.Controls.Add($chkTimelapse)
-$yPos += 40
+$yPos += 34
+
+# Build plate (BambuStudio always slices third-party printers for Textured PEI;
+# the Bridge re-targets bed temperatures for the plate chosen here)
+$plateCombo = $null
+$plateIds = @()
+if ($d.plates -and @($d.plates).Count -gt 0) {
+  $plateLabel = New-Object System.Windows.Forms.Label -Property @{
+    Text = 'Build plate'
+    Location = New-Object System.Drawing.Point(36, ($yPos + 3))
+    AutoSize = $true
+    Font = $labelFont
+  }
+  $form.Controls.Add($plateLabel)
+  $plateCombo = New-Object System.Windows.Forms.ComboBox -Property @{
+    DropDownStyle = 'DropDownList'
+    Location = New-Object System.Drawing.Point(140, $yPos)
+    Size = New-Object System.Drawing.Size(300, 26)
+    Font = $labelFont
+  }
+  foreach ($p in @($d.plates)) {
+    $label = $p.name
+    if ($p.bedTemp) { $label = $label + '  (bed ' + $p.bedTemp + [char]0x00B0 + 'C)' }
+    [void]$plateCombo.Items.Add($label)
+    $plateIds += $p.id
+    if ($p.id -eq $d.plate_default) { $plateCombo.SelectedIndex = $plateCombo.Items.Count - 1 }
+  }
+  if ($plateCombo.SelectedIndex -lt 0) { $plateCombo.SelectedIndex = 0 }
+  $form.Controls.Add($plateCombo)
+  $yPos += 40
+} else {
+  $yPos += 6
+}
+$form.ClientSize = New-Object System.Drawing.Size(484, ($yPos + 56))
 
 $btnPanel = New-Object System.Windows.Forms.Panel -Property @{
   Location = New-Object System.Drawing.Point(0, $yPos)
@@ -212,6 +245,7 @@ $printBtn.Add_Click({
     flow_calibrate = $chkFlow.Checked
     time_lapse_camera = $chkTimelapse.Checked
     selected_extruders = $sel
+    plate_type = $(if ($plateCombo) { $plateIds[$plateCombo.SelectedIndex] } else { $null })
   } | ConvertTo-Json -Compress | Out-File -FilePath $resultFile -Encoding utf8
   $form.Close()
 })
@@ -237,7 +271,14 @@ function buildLinuxDialogArgs(initData) {
   filaments.forEach((f, i) => {
     args.push(`--add-check=Extruder ${i + 1}: ${f.label} [${f.exist ? "Loaded" : "Empty"}]`);
   });
-  args.push("--add-check=Auto Bed Leveling", "--add-check=Flow Calibration", "--add-check=Timelapse", "--separator=|");
+  args.push("--add-check=Auto Bed Leveling", "--add-check=Flow Calibration", "--add-check=Timelapse");
+  const plates = initData.plates || [];
+  if (plates.length) {
+    // Default first: zenity preselects the first combo value
+    const ordered = [...plates].sort((a, b) => (b.id === initData.plate_default) - (a.id === initData.plate_default));
+    args.push("--add-combo=Build plate", `--combo-values=${ordered.map((p) => p.name).join("|")}`);
+  }
+  args.push("--separator=|");
   return args;
 }
 
@@ -274,6 +315,7 @@ async function showWindowsDialog(initData) {
                 flow_calibrate: data.flow_calibrate ?? true,
                 time_lapse_camera: data.time_lapse_camera ?? true,
                 selected_extruders: data.selected_extruders || [0, 1, 2, 3],
+                plate_type: data.plate_type || null,
               });
               return;
             }
@@ -311,7 +353,10 @@ async function showLinuxDialog(initData) {
         if (values[i] === "true") selectedExtruders.push(i);
       }
 
+      const plateName = values[filCount + 3];
+      const chosenPlate = (initData.plates || []).find((p) => p.name === plateName);
       resolve({
+        plate_type: chosenPlate ? chosenPlate.id : null,
         auto_bed_leveling: values[filCount] === "true",
         flow_calibrate: values[filCount + 1] === "true",
         time_lapse_camera: values[filCount + 2] === "true",
@@ -322,7 +367,7 @@ async function showLinuxDialog(initData) {
   });
 }
 
-async function showPrintDialog(filename, baseUrl, apikey) {
+async function showPrintDialog(filename, baseUrl, apikey, plateInfo = null) {
   const task = await fetchPrintTask(baseUrl, apikey);
 
   const filTypes = task.filament_type || [];
@@ -347,6 +392,8 @@ async function showPrintDialog(filename, baseUrl, apikey) {
     auto_bed_leveling: task.auto_bed_leveling !== false,
     flow_calibrate: task.flow_calibrate !== false,
     time_lapse_camera: task.time_lapse_camera !== false,
+    plates: plateInfo ? plateInfo.plates.map((p) => ({ id: p.id, name: p.name, bedTemp: p.bedTemp })) : [],
+    plate_default: plateInfo ? plateInfo.default : null,
   };
 
   if (process.platform === "win32") {

@@ -154,6 +154,69 @@ function sameFile(a, b) {
   return a === b || base(a) === base(b);
 }
 
+// ─── Matching what's loaded on the printer to a Spoolman spool ───
+
+function hexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})/i.exec(String(hex || ""));
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+/** Perceptual-ish RGB distance (0 = identical, ~765 = black vs white). */
+function colorDistance(a, b) {
+  const x = hexToRgb(a), y = hexToRgb(b);
+  if (!x || !y) return Infinity;
+  const rm = (x[0] + y[0]) / 2;
+  const dr = x[0] - y[0], dg = x[1] - y[1], db = x[2] - y[2];
+  return Math.sqrt((2 + rm / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rm) / 256) * db * db);
+}
+
+const MATCH_MAX_DISTANCE = 150; // beyond this the colours are clearly different
+const normMat = (s) => String(s || "").toUpperCase().replace(/[\s_]+/g, "-").trim();
+
+/**
+ * Best spool for a loaded filament: same material, closest colour.
+ * @param {{type: string, subtype?: string, color?: string}} fil  color as "#RRGGBB"
+ * @param {object[]} spools  raw Spoolman spool objects
+ * @returns {{ spool: object, distance: number } | null}
+ */
+function matchSpool(fil, spools) {
+  const type = normMat(fil.type);
+  if (!type) return null;
+  let best = null;
+  for (const s of spools || []) {
+    const f = s.filament || {};
+    if (normMat(f.material) !== type) continue;
+    const hex = f.color_hex || (f.multi_color_hexes ? String(f.multi_color_hexes).split(",")[0] : null);
+    let d = fil.color && hex ? colorDistance(fil.color, hex) : MATCH_MAX_DISTANCE - 1;
+    // Small nudges: subtype named in the filament ("Matte", "Silk"…), spool with filament left
+    if (fil.subtype && String(f.name || "").toLowerCase().includes(String(fil.subtype).toLowerCase())) d -= 10;
+    if (typeof s.remaining_weight === "number" && s.remaining_weight <= 0) d += 40;
+    if (!best || d < best.distance) best = { spool: s, distance: d };
+  }
+  return best && best.distance <= MATCH_MAX_DISTANCE ? best : null;
+}
+
+/** Loaded filament per toolhead from the printer's print_task.json. */
+function loadedFromTask(task, count = 4) {
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    const exist = task.filament_exist ? task.filament_exist[i] !== false : !!(task.filament_type || [])[i];
+    const type = (task.filament_type || [])[i] || "";
+    const m = /^#?([0-9a-f]{6})/i.exec(String((task.filament_color_rgba || [])[i] || ""));
+    out.push({
+      loaded: !!(exist && type),
+      type,
+      subtype: (task.filament_sub_type || [])[i] || "",
+      color: m ? `#${m[1].toUpperCase()}` : null,
+    });
+  }
+  return out;
+}
+
+const loadedSignature = (f) => (f.loaded ? `${normMat(f.type)}|${f.subtype}|${f.color || ""}` : "empty");
+
 // ─── Spoolman REST client ───
 
 class SpoolmanClient {
@@ -207,7 +270,8 @@ function summarizeSpool(s) {
 
 // ─── Tracker ───
 
-const DEFAULT_CONFIG = { enabled: false, url: "", tools: {}, autoTrack: true, force: false };
+const DEFAULT_CONFIG = { enabled: false, url: "", tools: {}, autoTrack: true, autoMatch: true, force: false };
+const MATCH_EVERY_MS = 30000;
 
 class SpoolmanTracker {
   /**
@@ -221,7 +285,8 @@ class SpoolmanTracker {
    */
   constructor(opts) {
     this.opts = opts;
-    this.state = { job: null, history: [], pendingReports: [] };
+    this.state = { job: null, history: [], pendingReports: [], loaded: {}, autoAssigned: {} };
+    this.lastMatchAt = 0;
     this.usageCache = new Map(); // printer file path → { perTool, total }
     this.timer = null;
     this.busy = false;
@@ -242,7 +307,7 @@ class SpoolmanTracker {
     try {
       if (fs.existsSync(this.opts.stateFile)) {
         const s = JSON.parse(fs.readFileSync(this.opts.stateFile, "utf-8"));
-        this.state = { job: s.job || null, history: s.history || [], pendingReports: s.pendingReports || [] };
+        this.state = { job: s.job || null, history: s.history || [], pendingReports: s.pendingReports || [], loaded: s.loaded || {}, autoAssigned: s.autoAssigned || {} };
       }
     } catch (e) {
       this.opts.log("WARN", `Spoolman: could not read state file: ${e.message}`);
@@ -297,6 +362,7 @@ class SpoolmanTracker {
         perTool: mapToPhysical(usage.perTool, mapTable),
         total: usage.total,
         mapTable,
+        tools: { ...(cfg.tools || {}) }, // spools on the toolheads when the print started
         startedAt: new Date().toISOString(),
         seenPrinting: false,
       };
@@ -315,6 +381,9 @@ class SpoolmanTracker {
     this.busy = true;
     try {
       await this._flushPending();
+      if (cfg.autoMatch !== false && Date.now() - this.lastMatchAt > MATCH_EVERY_MS) {
+        await this.syncFromPrinter().catch((e) => this.opts.log("WARN", `Spoolman: matching loaded filament failed: ${e.message}`));
+      }
       const r = await this.opts.moonrakerFetch("/printer/objects/query?print_stats");
       const data = await r.json();
       const ps = (data && data.result && data.result.status && data.result.status.print_stats) || {};
@@ -376,7 +445,8 @@ class SpoolmanTracker {
       this.opts.log("INFO", `Spoolman: ${entry.note}`);
     } else {
       for (const [tool, mm] of Object.entries(usage)) {
-        const spoolId = cfg.tools && cfg.tools[tool];
+        const tools = job.tools || cfg.tools || {};
+        const spoolId = tools[tool];
         if (!spoolId) { entry.skipped.push(Number(tool)); continue; }
         this.state.pendingReports.push({ spoolId, mm, tool: Number(tool), filename: job.filename, tries: 0 });
         entry.reported[tool] = { spoolId, mm };
@@ -409,10 +479,65 @@ class SpoolmanTracker {
     this._save();
   }
 
+  /**
+   * Point each toolhead at the Spoolman spool matching what the printer says is
+   * loaded. A toolhead is only re-matched when its loaded filament changes (or
+   * when forced), so a spool picked by hand stays until the filament is swapped.
+   */
+  async syncFromPrinter(force = false) {
+    const cfg = this.config();
+    if (!cfg.url || !this.opts.hasPrinter()) return { changed: [] };
+    this.lastMatchAt = Date.now();
+    const r = await this.opts.moonrakerFetch("/server/files/config/snapmaker/print_task.json");
+    if (!r.ok) throw new Error(`print_task.json: HTTP ${r.status}`);
+    const loaded = loadedFromTask(await r.json());
+    let spools = null;
+    const changed = [];
+    cfg.tools = { ...(cfg.tools || {}) };
+    for (let i = 0; i < loaded.length; i++) {
+      const sig = loadedSignature(loaded[i]);
+      const prev = this.state.loaded[i];
+      this.state.loaded[i] = sig;
+      const firstLook = prev === undefined;
+      const swapped = !firstLook && prev !== sig;
+      // Decide whether this toolhead needs (re)matching
+      let rematch;
+      if (force) rematch = true;
+      else if (firstLook) rematch = loaded[i].loaded && !cfg.tools[i]; // keep existing picks the first time
+      else rematch = swapped;
+      if (!rematch) continue;
+
+      if (!loaded[i].loaded) {
+        // Toolhead emptied: drop the spool only if we put it there
+        if (cfg.tools[i] && this.state.autoAssigned[i]) { delete cfg.tools[i]; changed.push({ tool: i, spool: null }); }
+        delete this.state.autoAssigned[i];
+        continue;
+      }
+      if (!spools) spools = await this.client().listSpools();
+      const m = matchSpool(loaded[i], spools);
+      if (m) {
+        if (cfg.tools[i] !== m.spool.id) changed.push({ tool: i, spool: m.spool.id });
+        cfg.tools[i] = m.spool.id;
+        this.state.autoAssigned[i] = { spool: m.spool.id, at: new Date().toISOString() };
+      } else {
+        // Different filament and nothing in Spoolman matches: stop charging the old spool
+        if (cfg.tools[i] && (swapped || force)) { delete cfg.tools[i]; changed.push({ tool: i, spool: null }); }
+        this.state.autoAssigned[i] = { spool: null, at: new Date().toISOString(), unmatched: true };
+      }
+    }
+    if (changed.length) {
+      this.opts.saveConfig();
+      this.opts.log("INFO", `Spoolman: toolhead spools updated from printer: ${changed.map((c) => `T${c.tool + 1}→${c.spool ? `#${c.spool}` : "none"}`).join(", ")}`);
+    }
+    this._save();
+    return { changed, loaded };
+  }
+
   status() {
     const cfg = this.config();
     return {
-      config: { enabled: !!cfg.enabled, url: cfg.url || "", tools: cfg.tools || {}, autoTrack: cfg.autoTrack !== false, force: !!cfg.force },
+      config: { enabled: !!cfg.enabled, url: cfg.url || "", tools: cfg.tools || {}, autoTrack: cfg.autoTrack !== false, autoMatch: cfg.autoMatch !== false, force: !!cfg.force },
+      autoAssigned: this.state.autoAssigned,
       job: this.state.job,
       history: this.state.history,
       pending: this.state.pendingReports.length,
@@ -432,4 +557,7 @@ module.exports = {
   SpoolmanClient,
   SpoolmanTracker,
   summarizeSpool,
+  matchSpool,
+  colorDistance,
+  loadedFromTask,
 };
