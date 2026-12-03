@@ -15,7 +15,7 @@ const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable
 const spoolman = require("./spoolman");
 const gcodeConvert = require("./gcode_convert");
 
-const BRIDGE_VERSION = "5.49.0";
+const BRIDGE_VERSION = "5.49.1";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;
