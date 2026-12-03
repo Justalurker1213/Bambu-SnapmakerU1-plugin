@@ -1,0 +1,52 @@
+# Builds the release ZIP and attaches it whenever a GitHub release is published.
+# To release: bump the version in bridge-node/package.json (and the installers),
+# then Releases → "Draft a new release" → tag v<version> → Publish.
+name: Release ZIP
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to (re)build the ZIP for, e.g. v5.49.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Run tests
+        working-directory: bridge-node
+        run: |
+          npm install --no-audit --no-fund
+          npm test
+
+      - name: Build ZIP
+        run: ./scripts/make-release.sh
+
+      - name: Check version matches tag
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          VERSION=$(node -p "require('./bridge-node/package.json').version")
+          if [ "v$VERSION" != "$TAG" ]; then
+            echo "::warning::Tag $TAG doesn't match bridge-node/package.json version $VERSION"
+          fi
+
+      - name: Attach ZIP to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" dist/*.zip --clobber --repo "$GITHUB_REPOSITORY"
