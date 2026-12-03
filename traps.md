@@ -1,1272 +1,1272 @@
-# BambuStudio 第三方打印机适配踩坑记录
+# BambuStudio Third-Party Printer Compatibility Pitfalls Log
 
-> 编号递增，三段式：现象→根因→解决方案。用 `---` 分隔。
-> 状态标记：✅ 已解决 / ⚠️ 部分解决 / ❌ 未解决
+> Numbered entries, three-part format: Symptom → Root Cause → Solution. Separated by `---`.
+> Status: ✅ Resolved / ⚠️ Partially resolved / ❌ Unresolved
 
 ---
 
-## 索引（按类别）
+## Index (by Category)
 
-> 统计：共 151 条 — ✅ 已解决 147 | ⚠️ 部分解决 2（#16/#25）| ❌ 未解决 1（#103 固有限制）
+> Total: 151 entries — ✅ Resolved 147 | ⚠️ Partially resolved 2 (#16/#25) | ❌ Unresolved 1 (#103 inherent limitation)
 
-### BambuStudio 配置系统
-#1 跨厂商继承不支持 | #2 filament_list 加载顺序 | #3 PowerShell JSON 格式错误 | #4 AppConfig filaments 缓存 | #5 compatible_printers_condition | #6 厂商匹配检查 | #7 删除 models 段 | #8 Copy-Item 嵌套 | #9 user/default 残留 | #10 conf 写入时机 | #11 filament_vendor 缺失 | #20 只看 @U1 不够 | #21 Orca GitHub 过时
+### BambuStudio Configuration System
+#1 Cross-vendor inheritance unsupported | #2 filament_list load order | #3 PowerShell JSON format errors | #4 AppConfig filaments cache | #5 compatible_printers_condition | #6 Vendor matching check | #7 Removing the models section | #8 Copy-Item nesting | #9 user/default leftovers | #10 conf write timing | #11 Missing filament_vendor | #20 Only looking at @U1 isn't enough | #21 Orca GitHub out of date
 
-### G-code 与打印流程
-#12 换色温度不够停机 | #13 auxiliary_fan=0 | #14 enable_pre_heating=0 | #15 preheat delta 符号 | #16 ooze_prevention 与擦料塔互斥 | #22 retract_length_toolchange | #23 Support PLA-PETG 继承错误 | #24 required_nozzle_HRC | #55 G-code 布尔参数格式 | #103 设备面板不识别 BambuStudio gcode | #105 打印层进度不显示 | #116 格式检测误判 OrcaSlicer | #141 EXECUTABLE_BLOCK_END 位置错误
+### G-code & Printing Flow
+#12 Temperature too low at color change stops print | #13 auxiliary_fan=0 | #14 enable_pre_heating=0 | #15 preheat delta sign | #16 ooze_prevention conflicts with wipe tower | #22 retract_length_toolchange | #23 Support PLA-PETG wrong inheritance | #24 required_nozzle_HRC | #55 G-code boolean parameter format | #103 Device panel can't recognize BambuStudio gcode | #105 Layer progress not displayed | #116 Format detection misjudges OrcaSlicer | #141 EXECUTABLE_BLOCK_END in wrong position
 
-### 耗材参数
-#17 跨材料基类参数缺失 | #18 Snapmaker 基础耗材缺覆盖 | #19 filament_type 缺失
+### Filament Parameters
+#17 Cross-material base parameters missing | #18 Snapmaker base filaments missing overrides | #19 filament_type missing
 
-### 热床与 3D 显示
-#26 bed_model/bed_texture 为空 | #27 SVG 不渲染 | #41 STL 不居中 | #50 热床模型高度
+### Bed Model & 3D Display
+#26 bed_model/bed_texture empty | #27 SVG doesn't render | #41 STL not centered | #50 Bed model height
 
-### Bridge 代理与通信
-#28 WebView 不注入 API Key | #29 网络插件签名验证 | #30 /moonraker/ 前缀不工作 | #31 /ws 路径错误 | #62 Express 5 {*path} 数组 | #63 /access/token 拦截 | #64 热床温度不显示 | #70 中间件顺序 | #71 只转发 content-type | #72 Fluidd SPA 404 | #73 WS 缺错误处理 | #94 温度不自动更新 | #122 JSONP cb 注入 | #123 open_external 命令注入 | #124 上传临时文件泄漏 | #130 ws.onmessage 无异常保护 | #139 node-fetch timeout 非标准 | #142 setup 页面 mDNS XSS | #143 dialog.js fetch timeout 遗漏 | #144 三处 AI Lab 端点裸 fetch 无超时
+### Bridge Proxy & Communication
+#28 WebView doesn't inject API Key | #29 Network plugin signature verification | #30 /moonraker/ prefix doesn't work | #31 /ws path wrong | #62 Express 5 {*path} array | #63 /access/token interception | #64 Bed temperature not displayed | #70 Middleware order | #71 Only content-type forwarded | #72 Fluidd SPA 404 | #73 WS missing error handling | #94 Temperature doesn't auto-update | #122 JSONP cb injection | #123 open_external command injection | #124 Upload temp file leak | #130 ws.onmessage no exception protection | #139 node-fetch timeout non-standard | #142 setup page mDNS XSS | #143 dialog.js fetch timeout missed | #144 Three AI Lab endpoints use bare fetch without timeout
 
-### 打印确认流程
-#47 print_stats 初始查询缺失 | #48 切片不触发确认 | #49 confirm_print 参数解析 | #51 start_local_print 不支持 HTTP | #52 WebUI 未加载通知丢失 | #53 gcode/script HTTP 不可用 | #54 无安全检测 | #56 print_host 被覆盖 | #57 gcode() 用不存在的 HTTP | #58 用户预设覆盖 print_host | #59 python-multipart 缺失 | #61 弹窗体验 | #89 布尔值回归 | #91 JSON-RPC 方法名错误 | #92 热床调平参数名（BED_LEVEL） | #96 耗材匹配缺失 | #97 bridgePOST 数组参数 | #101 MAP_TABLE 不更新 reprint_info | #102 SET_PRINT_USED_EXTRUDERS 参数格式 | #106 耗材信息被 gcode 覆盖 | #150 弹窗缺格式标识 | #164 耗材映射槽位硬编码为 4
+### Print Confirmation Flow
+#47 print_stats initial query missing | #48 Slicing doesn't trigger confirmation | #49 confirm_print parameter parsing | #51 start_local_print doesn't support HTTP | #52 WebUI notification lost when not loaded | #53 gcode/script HTTP unavailable | #54 No safety checks | #56 print_host overwritten | #57 gcode() uses non-existent HTTP | #58 User preset overrides print_host | #59 python-multipart missing | #61 Dialog UX | #89 Boolean regression | #91 JSON-RPC method name wrong | #92 Bed leveling parameter name (BED_LEVEL) | #96 Filament matching missing | #97 bridgePOST array parameters | #101 MAP_TABLE doesn't update reprint_info | #102 SET_PRINT_USED_EXTRUDERS parameter format | #106 Filament info overwritten by gcode | #150 Dialog missing format indicator | #164 Filament mapping slots hardcoded to 4
 
-### 摄像头（重点）
-#37 webcams/list 返回空 | #39 MJPEG 流代理不工作 | #46 U1 用 snapshot 轮询 | #65 代理破坏二进制 JPEG | #67 Express ETag 缓存 | #85 camera.start_monitor 必须走 WS | #90 摄像头监控需服务端触发 | #93 摄像头参数缺失（domain）
+### Camera (Critical)
+#37 webcams/list returns empty | #39 MJPEG stream proxy doesn't work | #46 U1 uses snapshot polling | #65 Proxy corrupts binary JPEG | #67 Express ETag caching | #85 camera.start_monitor must go through WS | #90 Camera monitoring needs server-side trigger | #93 Camera parameters missing (domain)
 
-### WebUI 前端
-#34 Flutter Web DOM 不可读 | #38 SET_LED 缺 WHITE | #40 filament_feed 无类型 | #66 WS 竞态条件 | #78 Fluidd SW 拦截 fetch | #79 WebView 阻止 fetch/XHR | #82 event.stopPropagation | #83 gcode() 不返回值 | #84 EXTRUDER vs INDEX | #95 风扇控制参数范围 | #99 耗材类型品牌前缀 | #100 WebView 外部链接拦截 | #104 颜色匹配精度不足 | #129 loadJS script 标签泄漏 | #134 webui.html XSS 文件名/耗材类型未转义 | #145 文件列表双重转义 XSS | #146 转义函数缺单引号
+### WebUI Frontend
+#34 Flutter Web DOM unreadable | #38 SET_LED missing WHITE | #40 filament_feed has no type | #66 WS race condition | #78 Fluidd SW intercepts fetch | #79 WebView blocks fetch/XHR | #82 event.stopPropagation | #83 gcode() doesn't return value | #84 EXTRUDER vs INDEX | #95 Fan control parameter range | #99 Filament type brand prefix | #100 WebView external link interception | #104 Color matching accuracy insufficient | #129 loadJS script tag leak | #134 webui.html XSS filenames/filament types not escaped | #145 File list double-escaping XSS | #146 Escape function missing single quote
 
-### AI Lab（G-code 优化 + 打印助手）
-#125 listGcodeFiles 全量读文件 | #126 add_retract 时机错误 | #127 extractGcodeStats G92 E0 误计 | #128 printQAStream qaStreams 泄漏 | #132 slice_agent.js 1448 行死代码 | #133 server.js 10 个死端点 | #135 ailab.js/gcvt.js XSS | #136 AI 调用重复 + 错误处理不一致 | #137 ailab.js apiKey GET 传递泄露 | #138 printQAStream getReader 不兼容导致空响应 | #140 纯函数提取（测试性） | #149 ailab/gcvt i18n 双语化
+### AI Lab (G-code optimization + print assistant)
+#125 listGcodeFiles reads whole files | #126 add_retract timing wrong | #127 extractGcodeStats G92 E0 miscount | #128 printQAStream qaStreams leak | #132 slice_agent.js 1448 lines of dead code | #133 server.js 10 dead endpoints | #135 ailab.js/gcvt.js XSS | #136 Duplicate AI calls + inconsistent error handling | #137 ailab.js apiKey passed via GET leaks | #138 printQAStream getReader incompatibility causes empty responses | #140 Pure function extraction (testability) | #149 ailab/gcvt i18n bilingualization
 
-### 安装与部署
-#32 系统无 Python | #33 Fluidd hosted 模式 | #35 CWD 指向已删目录 | #36 curl 下载失败 | #42 Bridge 依赖原目录 | #43 Program Files 权限 | #44 需手动启动 | #45 VBS 权限 | #60 Python 嵌入式限制 | #68 formidable 构造函数 | #69 bridge/web 未复制 | #74 undici 未声明 | #75 node-fetch 不兼容 undici | #76 undici 不导出 Blob | #77 旧进程未重启 | #80 mDNS 端口错误 | #81 VBS 裸 node 命令 | #121 dialog Linux execFileSync 未导入 | #131 reinstall watchdog 文件锁冲突
+### Installation & Deployment
+#32 System has no Python | #33 Fluidd hosted mode | #35 CWD points to deleted directory | #36 curl download fails | #42 Bridge depends on original directory | #43 Program Files permissions | #44 Manual startup needed | #45 VBS permissions | #60 Python embedded limitations | #68 formidable constructor | #69 bridge/web not copied | #74 undici not declared | #75 node-fetch incompatible with undici | #76 undici doesn't export Blob | #77 Old process not restarted | #80 mDNS port wrong | #81 VBS bare node command | #121 dialog Linux execFileSync not imported | #131 reinstall watchdog file lock conflict
 
-### BambuStudio 固有限制
-#25 ooze_prevention 与擦料塔互斥（源码限制）
+### BambuStudio Inherent Limits
+#25 ooze_prevention conflicts with wipe tower (source limitation)
 
 ---
 
 #1 ✅
-**现象**：Snapmaker vendor 耗材文件 `inherits: "fdm_filament_pla"`（BBL base），加载报 "Can not find inherits"
-**根因**：`load_vendor_configs_from_json`（PresetBundle.cpp:4736-4751）的 `config_maps` 只含当前 vendor，跨厂商查找永远失败
-**解决方案**：每个 vendor 目录下创建完整 base 配置文件，耗材只继承同 vendor 内的 base
+**Symptom**: Snapmaker vendor filament file `inherits: "fdm_filament_pla"` (BBL base), load fails with "Can not find inherits"
+**Root Cause**: `load_vendor_configs_from_json` (PresetBundle.cpp:4736-4751) — its `config_maps` only contains the current vendor, so cross-vendor lookup always fails
+**Solution**: Create a complete base config file in each vendor directory; filaments only inherit from a base within the same vendor
 
 ---
 
 #2 ✅
-**现象**：`Bambu PLA Basic @U1.json` 排在 `fdm_filament_pla.json` 前面，报 "Can not find inherits: fdm_filament_pla"
-**根因**：BambuStudio 按 `filament_list` 数组顺序逐个加载，子文件 inherits 目标未加载则失败
-**解决方案**：`filament_list` 按依赖拓扑排序——base 在前，派生在后
+**Symptom**: `Bambu PLA Basic @U1.json` loads before `fdm_filament_pla.json`, error "Can not find inherits: fdm_filament_pla"
+**Root Cause**: BambuStudio loads files one by one in the order of the `filament_list` array; if the inherits target of a child file hasn't been loaded yet, it fails
+**Solution**: Sort `filament_list` by dependency topology — base first, derived after
 
 ---
 
 #3 ✅
-**现象**：批量生成耗材 JSON 出现尾部逗号、换行符破坏 JSON、缺少 setting_id
-**根因**：PowerShell `ConvertTo-Json` 对换行符处理不当，无法控制尾部逗号
-**解决方案**：改用 StringBuilder 手动构建 JSON
+**Symptom**: Batch-generated filament JSONs have trailing commas, newlines breaking the JSON, and missing setting_id
+**Root Cause**: PowerShell `ConvertTo-Json` mishandles newlines and can't control trailing commas
+**Solution**: Use StringBuilder to build the JSON manually
 
 ---
 
 #4 ✅
-**现象**：80 个耗材文件全部正确加载，但只显示 2 个可用耗材
-**根因**：`BambuStudio.conf` 的 `filaments` 数组控制可见性。只要缓存中有 1 个兼容耗材，`add_default_materials = false`，不再添加其余
-**解决方案**：install 脚本用 JSON 感知方式清理 `filaments` 数组中所有 `@U1` 条目
+**Symptom**: All 80 filament files load correctly, but only 2 usable filaments are shown
+**Root Cause**: The `filaments` array in `BambuStudio.conf` controls visibility. As long as there is 1 compatible filament in the cache, `add_default_materials = false`, and the rest aren't added
+**Solution**: The install script cleans all `@U1` entries from the `filaments` array in a JSON-aware way
 
 ---
 
 #5 ✅
-**现象**：`compatible_printers_condition: "printer_model == 'Snapmaker U1'"` 的耗材全部显示"不支持"
-**根因**：PlaceholderParser 对条件表达式求值可能不正确
-**解决方案**：改用 `compatible_printers: ["Snapmaker U1 (0.4 nozzle)"]` 列表格式
+**Symptom**: Filaments with `compatible_printers_condition: "printer_model == 'Snapmaker U1'"` all show "not supported"
+**Root Cause**: PlaceholderParser may evaluate the condition expression incorrectly
+**Solution**: Use the list format `compatible_printers: ["Snapmaker U1 (0.4 nozzle)"]` instead
 
 ---
 
 #6 ✅
-**现象**：BBL 厂商耗材即使 compatible_printers 包含正确打印机名，仍显示"不支持"
-**根因**：`is_compatible_with_printer`（Preset.cpp:731-733）第一行检查 `preset.vendor != active_printer.vendor` 则直接返回 false
-**解决方案**：所有 @U1 耗材放在 Snapmaker vendor 目录下
+**Symptom**: BBL vendor filaments show "not supported" even when compatible_printers contains the correct printer name
+**Root Cause**: The first line of `is_compatible_with_printer` (Preset.cpp:731-733) checks `preset.vendor != active_printer.vendor` and returns false directly
+**Solution**: Put all @U1 filaments under the Snapmaker vendor directory
 
 ---
 
 #7 ✅
-**现象**：install 脚本删除 models 段导致需要两次重启
-**根因**：`load_installed_filaments` 只处理 is_visible 的打印机，删除 models → 打印机不可见 → 不添加默认耗材
-**解决方案**：保留 models 段中 Snapmaker U1 条目，只清理 filaments 缓存
+**Symptom**: The install script removing the models section requires two restarts
+**Root Cause**: `load_installed_filaments` only processes printers with is_visible; removing models → printer invisible → default filaments not added
+**Solution**: Keep the Snapmaker U1 entry in the models section; only clean the filaments cache
 
 ---
 
 #8 ✅
-**现象**：`Copy-Item -Recurse` 向已有目录拷贝时嵌套创建新目录
-**根因**：PowerShell `Copy-Item` 在目标目录已存在时将源作为子目录拷入
-**解决方案**：拷贝前先 `Remove-Item -Recurse -Force` 删除目标目录
+**Symptom**: `Copy-Item -Recurse` creates nested new directories when copying into an existing directory
+**Root Cause**: When the destination directory already exists, PowerShell `Copy-Item` copies the source in as a subdirectory
+**Solution**: Run `Remove-Item -Recurse -Force` to delete the destination directory before copying
 
 ---
 
 #9 ✅
-**现象**：卸载后重装仍显示旧 Snapmaker 用户预设副本
-**根因**：`%APPDATA%\BambuStudioBeta\user\default` 中的副本不随 system 目录清理
-**解决方案**：install/reinstall/uninstall 脚本只清理系统缓存（`system\Snapmaker`），不删除用户目录中的文件，保护用户自定义耗材预设
+**Symptom**: After uninstall and reinstall, old Snapmaker user preset copies still show up
+**Root Cause**: The copies in `%APPDATA%\BambuStudioBeta\user\default` are not cleaned up together with the system directory
+**Solution**: install/reinstall/uninstall scripts only clean the system cache (`system\Snapmaker`) and do not delete files in the user directory, protecting user-customized filament presets
 
 ---
 
 #10 ✅
-**现象**：install 脚本修改 BambuStudio.conf 后被覆盖
-**根因**：BambuStudio 退出时将当前配置写回 conf，覆盖外部修改
-**解决方案**：install/uninstall 脚本开头检查 BambuStudio 进程是否运行，运行则拒绝执行
+**Symptom**: The install script's modifications to BambuStudio.conf get overwritten
+**Root Cause**: On exit, BambuStudio writes the current config back to conf, overwriting external modifications
+**Solution**: At the start of install/uninstall scripts, check whether the BambuStudio process is running; refuse to run if it is
 
 ---
 
 #11 ✅
-**现象**：Bambu PPA-CF、Generic PLA 等耗材被归类到 Snapmaker 品牌下
-**根因**：`filament_vendor` 缺失时默认使用 vendor 目录名（Snapmaker）
-**解决方案**：为所有 @U1 文件添加 `filament_vendor: ["Bambu Lab"]` / `["Generic"]` / `["Snapmaker"]`
+**Symptom**: Bambu PPA-CF, Generic PLA, etc. get classified under the Snapmaker brand
+**Root Cause**: When `filament_vendor` is missing, the vendor directory name (Snapmaker) is used by default
+**Solution**: Add `filament_vendor: ["Bambu Lab"]` / `["Generic"]` / `["Snapmaker"]` to all @U1 files
 
 ---
 
 #12 ✅
-**现象**：多色打印时第一次换喷头报"温度不够"直接停止
-**根因**：`change_filament_gcode` 为空，BambuStudio 只发 `T{n}` 不等待温度，而 start gcode 把非活跃喷头设为 0°C
-**解决方案**：填写 `change_filament_gcode`（M109 等温 + T 切换 + SM_PRINT_PREEXTRUDE_FILAMENT），设置 `standby_temperature_delta: -150`、`filament_preheat_temperature_delta: -50`
+**Symptom**: During multicolor printing, the first tool change reports "temperature too low" and stops immediately
+**Root Cause**: `change_filament_gcode` is empty, so BambuStudio only sends `T{n}` without waiting for temperature, while the start gcode sets inactive toolheads to 0°C
+**Solution**: Fill in `change_filament_gcode` (M109 heat-and-wait + T switch + SM_PRINT_PREEXTRUDE_FILAMENT), set `standby_temperature_delta: -150`, `filament_preheat_temperature_delta: -50`
 
 ---
 
 #13 ✅
-**现象**：G-code 中没有 `M106 P2`（辅助风扇）命令
-**根因**：`auxiliary_fan: "0"` 禁用了整个辅助风扇系统
-**解决方案**：`auxiliary_fan` 从 `"0"` 改为 `"1"`
+**Symptom**: No `M106 P2` (part cooling fan) command in the G-code
+**Root Cause**: `auxiliary_fan: "0"` disables the entire part cooling fan system
+**Solution**: Change `auxiliary_fan` from `"0"` to `"1"`
 
 ---
 
 #14 ✅
-**现象**：换色前无预热命令
-**根因**：`fdm_machine_common.json` 缺少 `enable_pre_heating: "1"`
-**解决方案**：添加 `enable_pre_heating: "1"` 激活 PreCoolingInjector
+**Symptom**: No preheating command before color change
+**Root Cause**: `fdm_machine_common.json` is missing `enable_pre_heating: "1"`
+**Solution**: Add `enable_pre_heating: "1"` to activate PreCoolingInjector
 
 ---
 
 #15 ✅
-**现象**：`filament_preheat_temperature_delta` 设为 `"-50"` 导致预热温度 = 220-(-50)=270°C
-**根因**：PreCoolingInjector 计算 `nozzle_temp - delta`，负值导致过热
-**解决方案**：从 `["-50"]` 改为 `["50"]`
+**Symptom**: Setting `filament_preheat_temperature_delta` to `"-50"` results in preheat temperature = 220-(-50)=270°C
+**Root Cause**: PreCoolingInjector computes `nozzle_temp - delta`; a negative value causes overheating
+**Solution**: Change from `["-50"]` to `["50"]`
 
 ---
 
-#16 ⚠️ BambuStudio 固有限制
-**现象**：启用 `ooze_prevention` 后报"当启用擦料塔时 目前不支持防滴功能"
-**根因**：BambuStudio `Print.cpp:1416-1417` 硬性禁止两者同时启用（PrusaSlicer 原版允许）
-**解决方案**：不设置 `ooze_prevention`，接受空闲喷头保持高温。WipeTower 会重新加热空闲喷头（`M104 Tn Sxxx N0`），`standby_temperature_delta` 在 `ooze_prevention=0` 时不生效
+#16 ⚠️ BambuStudio Inherent Limit
+**Symptom**: With `ooze_prevention` enabled, error "When the wipe tower is enabled, oozing prevention is currently not supported"
+**Root Cause**: BambuStudio `Print.cpp:1416-1417` hard-blocks enabling both at the same time (the original PrusaSlicer allows it)
+**Solution**: Don't set `ooze_prevention`; accept that idle toolheads stay hot. WipeTower re-heats idle toolheads (`M104 Tn Sxxx N0`), and `standby_temperature_delta` has no effect when `ooze_prevention=0`
 
 ---
 
 #17 ✅
-**现象**：PPA-CF 继承 `fdm_filament_abs`（240°C），实际需要 290°C
-**根因**：项目无 `fdm_filament_ppa` 基类
-**解决方案**：在具体 @U1 文件中显式覆盖所有与基类不同的参数
+**Symptom**: PPA-CF inherits `fdm_filament_abs` (240°C), but actually needs 290°C
+**Root Cause**: The project has no `fdm_filament_ppa` base class
+**Solution**: Explicitly override all parameters in the concrete @U1 file that differ from the base class
 
 ---
 
 #18 ✅
-**现象**：4 个 Snapmaker "plain" 耗材缺少 PA 参数和热床温度覆盖
-**根因**：v2.0 最小化配置只设了 flow_ratio 和 max_volumetric_speed
-**解决方案**：补全 `enable_pressure_advance`、`pressure_advance`、热床温度
+**Symptom**: 4 Snapmaker "plain" filaments are missing PA parameters and bed temperature overrides
+**Root Cause**: The v2.0 minimal config only set flow_ratio and max_volumetric_speed
+**Solution**: Complete `enable_pressure_advance`, `pressure_advance`, and bed temperature
 
 ---
 
 #19 ✅
-**现象**：Generic PE/PP/PCTG 显示为 PETG 类型
-**根因**：继承基类未覆盖 `filament_type`
-**解决方案**：显式设置正确的 `filament_type`
+**Symptom**: Generic PE/PP/PCTG show as PETG type
+**Root Cause**: The inherited base class doesn't override `filament_type`
+**Solution**: Explicitly set the correct `filament_type`
 
 ---
 
 #20 ✅
-**现象**：对比 @U1 文件参数认为一致，但实际 G-code 差异巨大
-**根因**：@U1 文件只含覆盖值，大量参数从基类继承
-**解决方案**：解析完整继承链后对比有效参数值
+**Symptom**: Comparing @U1 file parameters looks consistent, but the actual G-code differs greatly
+**Root Cause**: @U1 files only contain overrides; many parameters are inherited from the base class
+**Solution**: Parse the full inheritance chain before comparing effective parameter values
 
 ---
 
 #21 ✅
-**现象**：Orca GitHub 仓库参数与官方安装版差异巨大
-**根因**：GitHub 仓库可能不是最新版本
-**解决方案**：以官方安装版参数为准
+**Symptom**: Orca GitHub repo parameters differ greatly from the official installed version
+**Root Cause**: The GitHub repo may not be the latest version
+**Solution**: Use the official installed version's parameters as the source of truth
 
 ---
 
 #22 ✅
-**现象**：换色时严重漏料
-**根因**：`retract_length_toolchange` 设为 2mm，U1 官方值为 10mm
-**解决方案**：从 2 改为 10
+**Symptom**: Severe oozing during color change
+**Root Cause**: `retract_length_toolchange` is set to 2mm, but the U1 official value is 10mm
+**Solution**: Change from 2 to 10
 
 ---
 
 #23 ✅
-**现象**：Bambu Support For PLA-PETG @U1 热床 80°C、PA 0.04
-**根因**：继承了 `fdm_filament_pet`，应继承 `fdm_filament_pla`
-**解决方案**：`inherits` 从 `fdm_filament_pet` 改为 `fdm_filament_pla`
+**Symptom**: Bambu Support For PLA-PETG @U1 has bed 80°C, PA 0.04
+**Root Cause**: It inherits `fdm_filament_pet`; it should inherit `fdm_filament_pla`
+**Solution**: Change `inherits` from `fdm_filament_pet` to `fdm_filament_pla`
 
 ---
 
 #24 ✅
-**现象**：CF/GF 材料显示"需要 HRC 55 以上喷嘴"
-**根因**：`required_nozzle_HRC: ["55"]` 是 BBL 钢喷嘴标准，U1 喷嘴 HRC 40 即可
-**解决方案**：U1 兼容包中 CF/GF 材料从 55 改为 40
+**Symptom**: CF/GF materials show "requires nozzle HRC 55 or above"
+**Root Cause**: `required_nozzle_HRC: ["55"]` is the BBL hardened-steel nozzle standard; the U1 nozzle HRC 40 is sufficient
+**Solution**: In the U1 compatibility pack, change CF/GF materials from 55 to 40
 
 ---
 
-#25 ⚠️ 同 #16（ooze_prevention 与擦料塔互斥）
+#25 ⚠️ Same as #16 (ooze_prevention conflicts with wipe tower)
 
 ---
 
 #26 ✅
-**现象**：热床显示默认矩形形状
-**根因**：`Snapmaker U1.json` 中 `bed_model: ""` 和 `bed_texture: ""` 为空
-**解决方案**：填入 `"bed_model": "Snapmaker U1_bed_texture.stl"` 和 `"bed_texture": "Snapmaker U1_texture.svg"`
+**Symptom**: The bed shows the default rectangular shape
+**Root Cause**: In `Snapmaker U1.json`, `bed_model: ""` and `bed_texture: ""` are empty
+**Solution**: Fill in `"bed_model": "Snapmaker U1_bed_texture.stl"` and `"bed_texture": "Snapmaker U1_texture.svg"`
 
 ---
 
 #27 ✅
-**现象**：配置了 `bed_texture` 指向 SVG 后热床仍不显示 logo
-**根因**：BambuStudio `3DBed.cpp` 中 `render_texture()` 整体被注释掉，SVG 纹理加载和渲染代码全部禁用
-**解决方案**：将 logo 以 3D 浮雕几何体嵌入 `Snapmaker U1_bed_texture.stl`。如需彩色需改源码恢复 `render_texture`
+**Symptom**: After configuring `bed_texture` pointing to an SVG, the bed still doesn't show the logo
+**Root Cause**: In BambuStudio `3DBed.cpp`, `render_texture()` is entirely commented out — the SVG texture loading and rendering code is all disabled
+**Solution**: Embed the logo as a 3D relief geometry in `Snapmaker U1_bed_texture.stl`. For color, the source code must be modified to restore `render_texture`
 
 ---
 
 #28 ✅
-**现象**：Fluidd 显示"未授权"
-**根因**：BambuStudio `PrinterWebView` 不自动注入 API Key
-**解决方案**：桥接服务器 HTTP 代理自动注入 `X-API-Key` 请求头
+**Symptom**: Fluidd shows "unauthorized"
+**Root Cause**: BambuStudio `PrinterWebView` doesn't auto-inject the API Key
+**Solution**: The bridge server HTTP proxy auto-injects the `X-API-Key` request header
 
 ---
 
 #29 ✅
-**现象**：无法注入自定义 DLL 插件
-**根因**：`NetworkAgent.cpp:212-213` 使用 `IsSamePublisher()` 检查数字签名
-**解决方案**：不使用 DLL 插件，改用 `print_host_webui` 配置字段
+**Symptom**: Can't inject a custom DLL plugin
+**Root Cause**: `NetworkAgent.cpp:212-213` uses `IsSamePublisher()` to verify digital signatures
+**Solution**: Don't use DLL plugins; use the `print_host_webui` config field instead
 
 ---
 
 #30 ✅
-**现象**：Fluidd 无法工作
-**根因**：`/moonraker/{path}` 前缀代理，Fluidd 请求路径不含前缀
-**解决方案**：v0.2.0 重构为直接代理 Moonraker API 路径
+**Symptom**: Fluidd doesn't work
+**Root Cause**: The `/moonraker/{path}` prefixed proxy; Fluidd request paths don't include the prefix
+**Solution**: v0.2.0 refactored to proxy Moonraker API paths directly
 
 ---
 
 #31 ✅
-**现象**：Fluidd WebSocket 连接失败
-**根因**：Moonraker WS 路径是 `/websocket` 不是 `/ws`
-**解决方案**：WS 代理路径改为 `/websocket`
+**Symptom**: Fluidd WebSocket connection fails
+**Root Cause**: The Moonraker WS path is `/websocket`, not `/ws`
+**Solution**: Change the WS proxy path to `/websocket`
 
 ---
 
 #32 ✅
-**现象**：系统没有 Python
-**根因**：用户系统未安装 Python
-**解决方案**：Python 嵌入式版本（后改为 Node.js Bridge）
+**Symptom**: The system has no Python
+**Root Cause**: The user's system doesn't have Python installed
+**Solution**: Use the Python embedded distribution (later switched to a Node.js Bridge)
 
 ---
 
 #33 ✅
-**现象**：Fluidd 显示连接设置页面
-**根因**：`config.json` 中 `hosted: false`
-**解决方案**：Bridge 启动时 patch `config.json`，设置 `hosted: true`
+**Symptom**: Fluidd shows the connection settings page
+**Root Cause**: `hosted: false` in `config.json`
+**Solution**: Bridge patches `config.json` at startup, setting `hosted: true`
 
 ---
 
 #34 ✅
-**现象**：无法解析 Flutter Web UI 样本的 DOM
-**根因**：Flutter Web release 模式不启用语义树
-**解决方案**：逆向分析 `main.dart.js` + 用户描述确认 4 模块 2x2 网格布局
+**Symptom**: Can't parse the DOM of the Flutter Web UI samples
+**Root Cause**: Flutter Web release mode doesn't enable the semantics tree
+**Solution**: Reverse-engineer `main.dart.js` + user descriptions to confirm the 4-module 2x2 grid layout
 
 ---
 
 #35 ✅
-**现象**：嵌入式 Python 命令返回 exit code 1 无输出
-**根因**：终端 CWD 指向已删除的旧目录
-**解决方案**：使用新终端执行命令
+**Symptom**: The embedded Python command returns exit code 1 with no output
+**Root Cause**: The terminal CWD points to a deleted old directory
+**Solution**: Run the command in a new terminal
 
 ---
 
 #36 ✅
-**现象**：`curl` / `Invoke-WebRequest` 下载 `get-pip.py` 失败
-**根因**：Windows 下错误信息被吞掉
-**解决方案**：用 Python `urllib.request.urlretrieve()` 下载
+**Symptom**: `curl` / `Invoke-WebRequest` fails to download `get-pip.py`
+**Root Cause**: Error messages are swallowed on Windows
+**Solution**: Download with Python `urllib.request.urlretrieve()`
 
 ---
 
 #37 ✅
-**现象**：`/server/webcams/list` 返回空数组
-**根因**：U1 `moonraker.conf` 无 `[webcam]` 配置段
-**解决方案**：回退到 `/webcam/?action=stream`（后改为 snapshot 轮询，见 #46）
+**Symptom**: `/server/webcams/list` returns an empty array
+**Root Cause**: The U1 `moonraker.conf` has no `[webcam]` config section
+**Solution**: Fall back to `/webcam/?action=stream` (later changed to snapshot polling, see #46)
 
 ---
 
 #38 ✅
-**现象**：开灯不工作（关灯正常）
-**根因**：U1 `cavity_led` 有 4 通道 [R,G,B,WHITE]，`SET_LED` 缺少 `WHITE=1`
-**解决方案**：`SET_LED LED=cavity_led RED=1 GREEN=1 BLUE=1 WHITE=1`
+**Symptom**: Turning the light on doesn't work (turning off works)
+**Root Cause**: The U1 `cavity_led` has 4 channels [R,G,B,WHITE]; `SET_LED` is missing `WHITE=1`
+**Solution**: `SET_LED LED=cavity_led RED=1 GREEN=1 BLUE=1 WHITE=1`
 
 ---
 
 #39 ✅
-**现象**：Camera 点击开始不能显示视频流
-**根因**：MJPEG 流是长连接，`httpx.AsyncClient.get()` 无法流式转发
-**解决方案**：v4.1 改为 snapshot 轮询方式（见 #46）
+**Symptom**: Clicking start on the Camera doesn't show the video stream
+**Root Cause**: The MJPEG stream is a long-lived connection; `httpx.AsyncClient.get()` can't forward it as a stream
+**Solution**: v4.1 changed to snapshot polling (see #46)
 
 ---
 
 #40 ✅
-**现象**：Filament 模块不能同步耗材类型/颜色
-**根因**：`filament_feed` 只有物理状态，类型信息在 `snapmaker/print_task.json`
-**解决方案**：通过 `/server/files/config/snapmaker/print_task.json` 获取
+**Symptom**: The Filament module can't sync filament type/color
+**Root Cause**: `filament_feed` only has physical state; the type info is in `snapmaker/print_task.json`
+**Solution**: Get it via `/server/files/config/snapmaker/print_task.json`
 
 ---
 
 #41 ✅
-**现象**：热床 3D 模型偏到右上角
-**根因**：`update_model_offset()` 将 STL (0,0,0) 移到 printable_area 中心 (135,135)
-**解决方案**：STL 以中心为原点建模
+**Symptom**: The bed 3D model is offset to the top-right
+**Root Cause**: `update_model_offset()` moves the STL (0,0,0) to the printable_area center (135,135)
+**Solution**: Model the STL with the center as the origin
 
 ---
 
 #42 ✅
-**现象**：Bridge 安装后依赖兼容包原始目录
-**根因**：Bridge 从兼容包目录运行
-**解决方案**：install.ps1 将 bridge/ 复制到 BambuStudio 安装目录
+**Symptom**: After installing the Bridge, it depends on the compatibility pack's original directory
+**Root Cause**: The Bridge runs from the compatibility pack directory
+**Solution**: install.ps1 copies bridge/ to the BambuStudio installation directory
 
 ---
 
 #43 ✅
-**现象**：Bridge 安装到 Program Files 后配置无法写入
-**根因**：`bridge_config.json` 在 Program Files 下需管理员权限
-**解决方案**：配置路径改为 `%APPDATA%\BambuStudio-Bridge\bridge_config.json`
+**Symptom**: After installing the Bridge to Program Files, config can't be written
+**Root Cause**: `bridge_config.json` under Program Files requires administrator privileges
+**Solution**: Change the config path to `%APPDATA%\BambuStudio-Bridge\bridge_config.json`
 
 ---
 
 #44 ✅
-**现象**：Bridge 需手动启动
-**根因**：无自动启动机制
-**解决方案**：VBS 隐藏启动器 + Windows Startup 快捷方式
+**Symptom**: The Bridge needs to be started manually
+**Root Cause**: No auto-start mechanism
+**Solution**: VBS hidden launcher + Windows Startup shortcut
 
 ---
 
 #45 ✅
-**现象**：创建 `start-hidden.vbs` 报"对路径的访问被拒绝"
-**根因**：VBS 放在 Program Files 下无写入权限
-**解决方案**：VBS 放到 `%APPDATA%\BambuStudio-Bridge\start-hidden.vbs`
+**Symptom**: Creating `start-hidden.vbs` reports "Access to the path is denied"
+**Root Cause**: The VBS is placed under Program Files without write permission
+**Solution**: Put the VBS at `%APPDATA%\BambuStudio-Bridge\start-hidden.vbs`
 
 ---
 
-#46 ✅ 摄像头核心发现
-**现象**：`/webcam/?action=stream` 返回 502 Bad Gateway
-**根因**：U1 不使用 MJPEG stream 方案。摄像头通过 `/server/files/camera/monitor.jpg` 单张 JPEG 轮询实现，Snapmaker App 和 OrcaSlicer 都用此方式。mjpegstreamer 服务未运行
-**解决方案**：`pollCam()` 每 1s 请求 `/server/files/camera/monitor.jpg?_t=TIMESTAMP`。启动时 IIFE 探测 URL 可用性设置 `camAvail`
+#46 ✅ Camera Core Discovery
+**Symptom**: `/webcam/?action=stream` returns 502 Bad Gateway
+**Root Cause**: The U1 doesn't use the MJPEG stream approach. The camera works by polling a single JPEG at `/server/files/camera/monitor.jpg`; both the Snapmaker App and OrcaSlicer use this method. The mjpegstreamer service isn't running
+**Solution**: `pollCam()` requests `/server/files/camera/monitor.jpg?_t=TIMESTAMP` every 1s. At startup, an IIFE probes URL availability to set `camAvail`
 
 ---
 
 #47 ✅
-**现象**：Print Job 按钮一直显示 Start，不显示 Pause/Stop
-**根因**：初始查询缺 `print_stats`/`display_status`；WS 订阅响应 `{result:{status:...}}` 被忽略
-**解决方案**：查询 URL 添加 print_stats/display_status；`onmessage` 处理 `m.result.status`
+**Symptom**: The Print Job button always shows Start, never Pause/Stop
+**Root Cause**: The initial query is missing `print_stats`/`display_status`; WS subscription responses `{result:{status:...}}` are ignored
+**Solution**: Add print_stats/display_status to the query URL; handle `m.result.status` in `onmessage`
 
 ---
 
 #48 ✅
-**现象**：切片后点打印直接开始，不弹确认框
-**根因**：Bridge 将含 `print=true` 的 multipart body 直接转发，Moonraker 立即启动打印
-**解决方案**：解析 multipart 提取 file 和 print 字段，用 Moonraker 原生上传 API 只上传不启动
+**Symptom**: Clicking print after slicing starts immediately without a confirmation dialog
+**Root Cause**: The Bridge forwards the multipart body containing `print=true` directly, and Moonraker starts the print immediately
+**Solution**: Parse the multipart to extract the file and print fields; use the Moonraker native upload API to upload only, without starting
 
 ---
 
 #49 ✅
-**现象**：打印选项永远不生效
-**根因**：FastAPI 把 `options: dict = None` 当 query parameter，不从 request body 读取
-**解决方案**：改为 `request: Request` + `await request.json()`
+**Symptom**: Print options never take effect
+**Root Cause**: FastAPI treats `options: dict = None` as a query parameter and doesn't read it from the request body
+**Solution**: Change to `request: Request` + `await request.json()`
 
 ---
 
 #50 ✅
-**现象**：薄模型与热床模型重叠
-**根因**：`Snapmaker U1_bed_texture.stl` Z 范围 0~0.510，偏移后顶部仍在打印面之上
-**解决方案**：STL 所有 Z 坐标下移，使顶部对齐 Z=0
+**Symptom**: Thin models overlap the bed model
+**Root Cause**: `Snapmaker U1_bed_texture.stl` has a Z range of 0~0.510; after the offset, the top is still above the print plane
+**Solution**: Shift all STL Z coordinates down so the top aligns with Z=0
 
 ---
 
 #51 ✅
-**现象**：点击 Start Print 后打印机无反应
-**根因**：`/server/files/start_local_print` 注册时 `transports=(...&~HTTP)` 排除 HTTP
-**解决方案**：改用 `/printer/gcode/script` 发送 `SDCARD_PRINT_FILE_WITH_PARAMETERS`
+**Symptom**: The printer doesn't react after clicking Start Print
+**Root Cause**: `/server/files/start_local_print` is registered with `transports=(...&~HTTP)` excluding HTTP
+**Solution**: Use `/printer/gcode/script` to send `SDCARD_PRINT_FILE_WITH_PARAMETERS`
 
 ---
 
 #52 ✅
-**现象**：切片后打印不触发确认框
-**根因**：WebUI 未加载时 WS 通知无人接收
-**解决方案**：WS `onopen` 后检查 `/api/bridge/pending_print`
+**Symptom**: Print after slicing doesn't trigger the confirmation dialog
+**Root Cause**: When the WebUI isn't loaded, nobody receives the WS notification
+**Solution**: After WS `onopen`, check `/api/bridge/pending_print`
 
 ---
 
 #53 ✅
-**现象**：点击 Start Print 报 "gcode failed"
-**根因**：`/printer/gcode/script` 未注册为 HTTP 端点，只支持 WS JSON-RPC
-**解决方案**：WebUI 和 Bridge 改用 WebSocket JSON-RPC 发送 G-code
+**Symptom**: Clicking Start Print reports "gcode failed"
+**Root Cause**: `/printer/gcode/script` isn't registered as an HTTP endpoint; it only supports WS JSON-RPC
+**Solution**: WebUI and Bridge use WebSocket JSON-RPC to send G-code
 
 ---
 
 #54 ✅
-**现象**：耗材加载中/热端移动中也能启动打印
-**根因**：`doPrint()` 无状态检查
-**解决方案**：添加 `print_stats.state` 检查
+**Symptom**: Print can be started while filament is loading / the hotend is moving
+**Root Cause**: `doPrint()` has no state check
+**Solution**: Add a `print_stats.state` check
 
 ---
 
 #55 ✅
-**现象**：`SDCARD_PRINT_FILE_WITH_PARAMETERS` 报 "unable to parse True/False"
-**根因**：Klipper 宏解析器只接受数字 1/0，不接受字符串 "True"/"False"
-**解决方案**：`AUTO_BED_LEVELING=1`（数字，无引号）
+**Symptom**: `SDCARD_PRINT_FILE_WITH_PARAMETERS` reports "unable to parse True/False"
+**Root Cause**: The Klipper macro parser only accepts numeric 1/0, not the strings "True"/"False"
+**Solution**: `AUTO_BED_LEVELING=1` (numeric, no quotes)
 
 ---
 
 #56 ✅
-**现象**：切片后打印不触发确认框（即使 print_host 已设为 Bridge）
-**根因**：用户自定义 machine 配置 `print_host: "192.168.1.12"` 覆盖了系统配置
-**解决方案**：reinstall 脚本自动修补用户配置中的 print_host
+**Symptom**: Print after slicing doesn't trigger the confirmation dialog (even with print_host set to the Bridge)
+**Root Cause**: The user's custom machine config `print_host: "192.168.1.12"` overrides the system config
+**Solution**: The reinstall script auto-patches print_host in the user config
 
 ---
 
 #57 ✅
-**现象**：所有 G-code 控制命令不生效
-**根因**：`gcode()` 通过 HTTP POST 调用不存在的端点
-**解决方案**：优先使用 WebSocket JSON-RPC
+**Symptom**: All G-code control commands have no effect
+**Root Cause**: `gcode()` calls a non-existent endpoint via HTTP POST
+**Solution**: Prefer WebSocket JSON-RPC
 
 ---
 
-#58 ✅（同 #56 合并）
+#58 ✅ (merged with #56)
 
 ---
 
 #59 ✅
-**现象**：上传报 `The 'python-multipart' library must be installed`
-**根因**：Python Bridge `requirements.txt` 缺少 `python-multipart`
-**解决方案**：添加依赖（后迁移到 Node.js Bridge 彻底解决）
+**Symptom**: Upload reports `The 'python-multipart' library must be installed`
+**Root Cause**: The Python Bridge `requirements.txt` is missing `python-multipart`
+**Solution**: Add the dependency (later fully resolved by migrating to the Node.js Bridge)
 
 ---
 
 #60 ✅
-**现象**：Python 嵌入式包缺 tkinter、pip 权限问题、依赖装到用户目录
-**根因**：Python 嵌入式包设计为最小运行时
-**解决方案**：Bridge 从 Python 重构为 Node.js
+**Symptom**: The Python embedded package lacks tkinter, has pip permission issues, and installs dependencies into the user directory
+**Root Cause**: The Python embedded package is designed as a minimal runtime
+**Solution**: Refactor the Bridge from Python to Node.js
 
 ---
 
 #61 ✅
-**现象**：切片后需手动切到 Device 标签看确认框
-**根因**：BambuStudio 无耗材选择弹窗
-**解决方案**：Bridge 弹出 Windows 原生对话框（PowerShell + WinForms）
+**Symptom**: After slicing, you must manually switch to the Device tab to see the confirmation dialog
+**Root Cause**: BambuStudio has no filament selection dialog
+**Solution**: The Bridge pops up a native Windows dialog (PowerShell + WinForms)
 
 ---
 
 #62 ✅
-**现象**：所有代理请求返回 500
-**根因**：Express 5 `{*path}` 返回数组而非字符串，`.startsWith()` 报 TypeError
-**解决方案**：添加 `wcPath(req)` 辅助函数兼容数组和字符串
+**Symptom**: All proxy requests return 500
+**Root Cause**: Express 5 `{*path}` returns an array instead of a string; `.startsWith()` throws TypeError
+**Solution**: Add the `wcPath(req)` helper function to handle both arrays and strings
 
 ---
 
 #63 ✅
-**现象**：Fluidd 一直 "Connecting"
-**根因**：`/access/token` 返回 404；`config.json` endpoints 为空
-**解决方案**：Bridge 拦截 `/access/token` 返回空 token；config.json 添加 `endpoints: [{url: "/"}]`
+**Symptom**: Fluidd stays "Connecting"
+**Root Cause**: `/access/token` returns 404; `config.json` endpoints is empty
+**Solution**: The Bridge intercepts `/access/token` and returns an empty token; add `endpoints: [{url: "/"}]` to config.json
 
 ---
 
 #64 ✅
-**现象**：热床温度不显示
-**根因**：初始查询 URL 遗漏 `heater_bed`
-**解决方案**：添加 `&heater_bed`
+**Symptom**: Bed temperature is not displayed
+**Root Cause**: The initial query URL is missing `heater_bed`
+**Solution**: Add `&heater_bed`
 
 ---
 
-#65 ✅ 摄像头关键修复
-**现象**：摄像头图片加载失败，`camAvail=false`
-**根因**：`proxyToMoonraker` 用 `r.text()` 读取响应，UTF-8 解码破坏了 JPEG 二进制数据
-**解决方案**：改为 `Buffer.from(await r.arrayBuffer())` 读取二进制响应体
+#65 ✅ Camera Critical Fix
+**Symptom**: Camera image fails to load, `camAvail=false`
+**Root Cause**: `proxyToMoonraker` reads the response with `r.text()`, and UTF-8 decoding corrupts the JPEG binary data
+**Solution**: Read the binary response body with `Buffer.from(await r.arrayBuffer())`
 
 ---
 
 #66 ✅
-**现象**：Fluidd 一直 "Connecting"（即使 token 拦截已配置）
-**根因**：WS 代理竞态——客户端消息在 Moonraker WS 连接前被丢弃
-**解决方案**：`ws.on("message")` 立即注册；添加 `pendingMsgs` 队列缓存
+**Symptom**: Fluidd stays "Connecting" (even with token interception configured)
+**Root Cause**: WS proxy race condition — client messages are dropped before the Moonraker WS connection is established
+**Solution**: Register `ws.on("message")` immediately; add a `pendingMsgs` queue to buffer
 
 ---
 
-#67 ✅ 摄像头缓存修复
-**现象**：摄像头图片代理返回有效 JPEG 但不刷新
-**根因**：Express 自动生成 ETag 头，WebView 用 ETag 做缓存判断。`res.removeHeader("ETag")` 在 `res.send()` 之前执行，但 `send()` 内部又添加 ETag
-**解决方案**：`app.set("etag", false)` 应用级别禁用 ETag + `Cache-Control: no-cache, no-store, must-revalidate` + `Pragma: no-cache`
+#67 ✅ Camera Cache Fix
+**Symptom**: The camera image proxy returns a valid JPEG but it doesn't refresh
+**Root Cause**: Express auto-generates an ETag header, and the WebView uses ETag for cache decisions. `res.removeHeader("ETag")` runs before `res.send()`, but `send()` adds the ETag again internally
+**Solution**: Disable ETag at the app level with `app.set("etag", false)` + `Cache-Control: no-cache, no-store, must-revalidate` + `Pragma: no-cache`
 
 ---
 
 #68 ✅
-**现象**：上传报 `formidable.IncomingForm is not a constructor`
-**根因**：`const { formidable } = require("formidable")` 解构导入，v3 直接导出 `IncomingForm`
-**解决方案**：`const formidable = require("formidable")` 直接导入
+**Symptom**: Upload reports `formidable.IncomingForm is not a constructor`
+**Root Cause**: `const { formidable } = require("formidable")` destructured import; v3 exports `IncomingForm` directly
+**Solution**: Import directly with `const formidable = require("formidable")`
 
 ---
 
 #69 ✅
-**现象**：reinstall 后 WebUI 和 Fluidd 都不工作
-**根因**：install.ps1 只复制 `bridge-node`，没复制 `bridge/web`
-**解决方案**：添加复制 `bridge/web` 到 `$bridgeDst\web` 的步骤
+**Symptom**: After reinstall, both WebUI and Fluidd don't work
+**Root Cause**: install.ps1 only copies `bridge-node`, not `bridge/web`
+**Solution**: Add a step to copy `bridge/web` to `$bridgeDst\web`
 
 ---
 
 #70 ✅
-**现象**：上传 G-code `req.body` 为空
-**根因**：`express.json()` 在 `express.raw()` 之前注册，消费了请求体
-**解决方案**：`express.raw()` 移到 `express.json()` 之前
+**Symptom**: The uploaded G-code `req.body` is empty
+**Root Cause**: `express.json()` is registered before `express.raw()` and consumes the request body
+**Solution**: Move `express.raw()` before `express.json()`
 
 ---
 
 #71 ✅
-**现象**：Fluidd 通过代理连接卡在 "Connecting"
-**根因**：`proxyToMoonraker` 只转发 `content-type` 响应头，丢失关键头
-**解决方案**：转发所有响应头（仅排除 `transfer-encoding`、`connection`）
+**Symptom**: Fluidd connecting through the proxy hangs at "Connecting"
+**Root Cause**: `proxyToMoonraker` only forwards the `content-type` response header, losing key headers
+**Solution**: Forward all response headers (only excluding `transfer-encoding`, `connection`)
 
 ---
 
 #72 ✅
-**现象**：Fluidd 子路径返回 404
-**根因**：Vue SPA history 模式，服务端需对所有子路径返回 `index.html`
-**解决方案**：新增 `app.get("/fluidd/{*path}", ...)` SPA 回退路由
+**Symptom**: Fluidd subpaths return 404
+**Root Cause**: Vue SPA history mode; the server must return `index.html` for all subpaths
+**Solution**: Add the `app.get("/fluidd/{*path}", ...)` SPA fallback route
 
 ---
 
 #73 ✅
-**现象**：Moonraker 重启后 Bridge WS 客户端连接不释放
-**根因**：缺少 `moonrakerWs.on("error")` 处理
-**解决方案**：添加 error 处理程序关闭客户端 WS
+**Symptom**: After Moonraker restarts, the Bridge WS client connection isn't released
+**Root Cause**: Missing `moonrakerWs.on("error")` handling
+**Solution**: Add an error handler to close the client WS
 
 ---
 
 #74 ✅
-**现象**：上传报 `Cannot find package 'undici'`
-**根因**：`package.json` 未声明 `undici` 依赖
-**解决方案**：改用 `form-data` 包替代 undici（见 #76）
+**Symptom**: Upload reports `Cannot find package 'undici'`
+**Root Cause**: `package.json` doesn't declare the `undici` dependency
+**Solution**: Switch to the `form-data` package instead of undici (see #76)
 
 ---
 
 #75 ✅
-**现象**：上传报 `Content-Type is not multipart/form-data`
-**根因**：`node-fetch` v2 不兼容 `undici.FormData`
-**解决方案**：改用 `form-data` 包
+**Symptom**: Upload reports `Content-Type is not multipart/form-data`
+**Root Cause**: `node-fetch` v2 is incompatible with `undici.FormData`
+**Solution**: Switch to the `form-data` package
 
 ---
 
 #76 ✅
-**现象**：`undici.Blob is not a constructor`
-**根因**：undici v6 不导出 Blob
-**解决方案**：彻底放弃 undici，改用 `form-data` 包
+**Symptom**: `undici.Blob is not a constructor`
+**Root Cause**: undici v6 doesn't export Blob
+**Solution**: Abandon undici entirely and use the `form-data` package
 
 ---
 
 #77 ✅
-**现象**：reinstall 后仍运行旧代码
-**根因**：VBS 启动的 node 进程 CommandLine 为空，reinstall 查找进程匹配不到
-**解决方案**：改用 `Get-NetTCPConnection -LocalPort 13628` 按端口查找进程
+**Symptom**: After reinstall, the old code is still running
+**Root Cause**: The node process started by VBS has an empty CommandLine; the reinstall process lookup can't match it
+**Solution**: Look up the process by port with `Get-NetTCPConnection -LocalPort 13628`
 
 ---
 
 #78 ✅
-**现象**：WebUI 数据不显示，Camera 正常
-**根因**：Fluidd Service Worker 拦截了 fetch 请求（SW 能拦截 fetch 但不能拦截 Image 加载）
-**解决方案**：Bridge 拦截 `/fluidd/sw.js` 返回自动注销脚本，拦截 manifest 返回 404
+**Symptom**: WebUI data isn't displayed; Camera works
+**Root Cause**: The Fluidd Service Worker intercepts fetch requests (SW can intercept fetch but can't intercept Image loading)
+**Solution**: The Bridge intercepts `/fluidd/sw.js` and returns an auto-unregister script, and intercepts the manifest returning 404
 
 ---
 
-#79 ✅ WebView 核心发现
-**现象**：WebUI 在浏览器正常但在 BambuStudio WebView 中 fetch/XHR 全部失败
-**根因**：BambuStudio `PrinterWebView`（wxWebView/WebKit）阻止 `fetch()` 和 `XMLHttpRequest`，但允许 `<script>` 和 `<img>` 原生加载
-**解决方案**：JSONP 风格桥接——`bridgeGET()`/`bridgePOST()` 通过 `<script>` 标签加载，Camera 用 `new Image()`
+#79 ✅ WebView Core Discovery
+**Symptom**: The WebUI works in a browser, but all fetch/XHR fail inside the BambuStudio WebView
+**Root Cause**: BambuStudio `PrinterWebView` (wxWebView/WebKit) blocks `fetch()` and `XMLHttpRequest`, but allows native `<script>` and `<img>` loading
+**Solution**: JSONP-style bridging — `bridgeGET()`/`bridgePOST()` load via `<script>` tags; Camera uses `new Image()`
 
 ---
 
 #80 ✅
-**现象**：reinstall 后 WebUI 显示 reconnecting，WS 持续 ECONNRESET
-**根因**：mDNS `_snapmaker._tcp.local.` 的 `service.port` 是 1884（MQTT），不是 80（HTTP）
-**解决方案**：`autoDetectPrinter()` 硬编码 `printerConfig.port = 80`
+**Symptom**: After reinstall, the WebUI shows reconnecting and WS keeps ECONNRESET
+**Root Cause**: The mDNS `_snapmaker._tcp.local.` `service.port` is 1884 (MQTT), not 80 (HTTP)
+**Solution**: `autoDetectPrinter()` hardcodes `printerConfig.port = 80`
 
 ---
 
 #81 ✅
-**现象**：重启电脑后 Bridge 不运行
-**根因**：VBS 用裸 `node` 命令，登录时 PATH 未加载
-**解决方案**：VBS 改用 `node.exe` 完整路径
+**Symptom**: The Bridge doesn't run after rebooting the computer
+**Root Cause**: The VBS uses a bare `node` command; at login time PATH isn't loaded yet
+**Solution**: Use the full `node.exe` path in the VBS
 
 ---
 
 #82 ✅
-**现象**：Flow Cal 按钮点击无反应
-**根因**：`event.stopPropagation()` 在 wxWebView 内联 onclick 中 `event` 未定义
-**解决方案**：改为 `calibrateFlow(0);return false;`
+**Symptom**: Clicking the Flow Cal button has no response
+**Root Cause**: `event.stopPropagation()` in the wxWebView inline onclick — `event` is undefined
+**Solution**: Change to `calibrateFlow(0);return false;`
 
 ---
 
 #83 ✅
-**现象**：Flow Cal 按钮仍无反应（修复 #82 后）
-**根因**：部署目录运行旧版 `gcode()` 不返回值 + `calibrateFlow()` 无视觉反馈
-**解决方案**：`gcode()` 返回 boolean + 断连 alert；`calibrateFlow()` 按钮文字变"校准中..."
+**Symptom**: Flow Cal button still has no response (after fixing #82)
+**Root Cause**: The deployed directory runs an old version where `gcode()` doesn't return a value + `calibrateFlow()` has no visual feedback
+**Solution**: `gcode()` returns a boolean + disconnected alert; `calibrateFlow()` button text changes to "Calibrating..."
 
 ---
 
 #84 ✅
-**现象**：Flow Cal G-code 发送成功但打印机不执行
-**根因**：`SM_PRINT_FLOW_CALIBRATE INDEX=0` 参数名错误，应为 `EXTRUDER=0`。Klipper 静默忽略未知参数
-**解决方案**：`INDEX=` → `EXTRUDER=`
+**Symptom**: Flow Cal G-code is sent successfully but the printer doesn't execute it
+**Root Cause**: `SM_PRINT_FLOW_CALIBRATE INDEX=0` has a wrong parameter name; it should be `EXTRUDER=0`. Klipper silently ignores unknown parameters
+**Solution**: `INDEX=` → `EXTRUDER=`
 
 ---
 
-#85 ✅ 摄像头 RPC 机制
-**现象**：摄像头照片不更新，始终显示同一张旧照片
-**根因**：U1 的 `camera.start_monitor` / `camera.stop_monitor` 端点（repeater.py:75-84）注册时 `transports=(TransportType.all() & ~TransportType.HTTP)`，**仅支持 WebSocket/MQTT**。这些端点通过 MQTT 转发到设备端摄像头服务，触发 `monitor.jpg` 文件更新。不调用 `start_monitor` 则设备端不更新快照文件。WebUI 的 `camRpc()` 已通过 WS JSON-RPC 发送，但需确认 WS 连接正常且 RPC 方法名正确（`camera.start_monitor`，不是 `camera.start_monitor` 带 `/` 前缀）
-**解决方案**：
-1. `camRpc()` 通过 WS JSON-RPC 发送 `camera.start_monitor` / `camera.stop_monitor`（当前已实现 ✅）
-2. Bridge 代理正确处理二进制 JPEG（#65 已修复 ✅）
-3. Bridge 禁用 ETag + no-cache 头（#67 已修复 ✅）
-4. `pollCam()` 用 `_t=Date.now()` 缓存破坏（当前已实现 ✅）
-5. 走 Bridge 代理获取 `monitor.jpg` 完全可行，无需直连打印机 IP
+#85 ✅ Camera RPC Mechanism
+**Symptom**: The camera photo doesn't update, always showing the same old photo
+**Root Cause**: The U1's `camera.start_monitor` / `camera.stop_monitor` endpoints (repeater.py:75-84) are registered with `transports=(TransportType.all() & ~TransportType.HTTP)` — **only WebSocket/MQTT supported**. These endpoints forward via MQTT to the device-side camera service, triggering the `monitor.jpg` file update. Without calling `start_monitor`, the device doesn't update the snapshot file. The WebUI's `camRpc()` already sends via WS JSON-RPC, but it needs to be confirmed that the WS connection is healthy and the RPC method name is correct (`camera.start_monitor`, not `camera.start_monitor` with a `/` prefix)
+**Solution**:
+1. `camRpc()` sends `camera.start_monitor` / `camera.stop_monitor` via WS JSON-RPC (already implemented ✅)
+2. Bridge proxy correctly handles binary JPEG (fixed in #65 ✅)
+3. Bridge disables ETag + no-cache headers (fixed in #67 ✅)
+4. `pollCam()` cache-busts with `_t=Date.now()` (already implemented ✅)
+5. Getting `monitor.jpg` through the Bridge proxy works completely; no need to connect directly to the printer IP
 
 ---
 
-## 摄像头问题历史总结
+## Camera Problem History Summary
 
-摄像头经历了多次迭代修复，核心链路：`camera.start_monitor`（WS RPC）→ 设备更新 `monitor.jpg` → Bridge 代理（二进制+禁缓存）→ WebUI `new Image()` 轮询
+The camera went through many rounds of iterative fixes; the core chain: `camera.start_monitor` (WS RPC) → device updates `monitor.jpg` → Bridge proxy (binary + no-cache) → WebUI `new Image()` polling
 
-| 版本 | 问题 | 修复 |
+| Version | Problem | Fix |
 |------|------|------|
-| v3.19 | MJPEG 流代理不工作 (#39) | 改直连打印机 IP |
-| v4.1 | U1 不支持 MJPEG (#46) | 改为 snapshot 轮询 |
-| v5.2.1 | 代理破坏二进制 JPEG (#65) | `arrayBuffer()` 替代 `text()` |
-| v5.2.2 | Express ETag 缓存 (#67) | `app.set("etag",false)` + no-cache |
-| v5.7.x | 照片仍不更新 (#85) | 确认 `camera.start_monitor` 必须走 WS，走 Bridge 代理可行 |
+| v3.19 | MJPEG stream proxy doesn't work (#39) | switch to direct printer IP |
+| v4.1 | U1 doesn't support MJPEG (#46) | change to snapshot polling |
+| v5.2.1 | Proxy corrupts binary JPEG (#65) | `arrayBuffer()` replaces `text()` |
+| v5.2.2 | Express ETag caching (#67) | `app.set("etag",false)` + no-cache |
+| v5.7.x | Photo still doesn't update (#85) | confirmed `camera.start_monitor` must go through WS; going through the Bridge proxy works |
 
-**当前状态**：走 Bridge 代理获取摄像头完全可行。如果照片不更新，排查顺序：
-1. WS 连接是否正常（`camRpc` 依赖 WS）
-2. `camera.start_monitor` RPC 是否被设备接收（检查 Moonraker 日志）
-3. 设备端是否在更新 `monitor.jpg`（直接访问 `http://打印机IP/server/files/camera/monitor.jpg` 对比）
-4. Bridge 代理是否返回新数据（检查 Debug Logs 中 proxy 日志）
+**Current status**: getting the camera through the Bridge proxy is fully viable. If the photo doesn't update, troubleshooting order:
+1. Is the WS connection healthy (`camRpc` depends on WS)
+2. Is the `camera.start_monitor` RPC received by the device (check Moonraker logs)
+3. Is the device updating `monitor.jpg` (directly access `http://<printer-IP>/server/files/camera/monitor.jpg` and compare)
+4. Does the Bridge proxy return new data (check the proxy logs in Debug Logs)
 
 ---
 
 #86 ✅
-**现象**：顶栏不显示打印机 IP
-**根因**：`bridgeGET('/api/bridge/config')` 走 JSONP 加载 `/api/bridge/config.js`，但服务端只有 `/api/bridge/config`（非 JSONP），缺少 `.js` 端点
-**解决方案**：添加 `/api/bridge/config.js` JSONP 端点
+**Symptom**: The top bar doesn't show the printer IP
+**Root Cause**: `bridgeGET('/api/bridge/config')` loads `/api/bridge/config.js` via JSONP, but the server only has `/api/bridge/config` (non-JSONP); the `.js` endpoint is missing
+**Solution**: Add the `/api/bridge/config.js` JSONP endpoint
 
 ---
 
 #87 ✅
-**现象**：打印确认选项（Auto Bed Leveling / Flow Calibration / Timelapse）不生效
-**根因**：之前手动构建 `SDCARD_PRINT_FILE_WITH_PARAMETERS` G-code，参数名可能不正确（`auto_bed_leveling`/`flow_calibrate`/`time_lapse_camera` 是否与 U1 Klipper 宏定义匹配未知），且缺少 `_fill_metadata` 元数据（klippy_apis.py:285-310 会自动附加 line_width、layer_height 等参数）
-**解决方案**：改用 Moonraker 的 `start_local_print` JSON-RPC 端点，让 Moonraker 自己生成完整的 G-code。`start_local_print` → `process_local_file` → `start_print_advanced` → 自动 `_fill_metadata` + 正确参数格式
+**Symptom**: Print confirmation options (Auto Bed Leveling / Flow Calibration / Timelapse) have no effect
+**Root Cause**: Previously the `SDCARD_PRINT_FILE_WITH_PARAMETERS` G-code was built manually; the parameter names may be incorrect (whether `auto_bed_leveling`/`flow_calibrate`/`time_lapse_camera` match the U1 Klipper macro definitions is unknown), and the `_fill_metadata` metadata is missing (klippy_apis.py:285-310 automatically appends line_width, layer_height and other parameters)
+**Solution**: Use Moonraker's `start_local_print` JSON-RPC endpoint so Moonraker generates the complete G-code itself. `start_local_print` → `process_local_file` → `start_print_advanced` → automatic `_fill_metadata` + correct parameter format
 
 ---
 
 #88 ✅
-**现象**：reinstall 后 Bridge 不重启，WebUI 显示旧代码
-**根因**：reinstall.ps1 中 `Get-Process -Name "node"` 杀掉所有 node 进程（包括其他应用的），可能杀错进程或遗漏 Bridge 进程
-**解决方案**：只按端口查找进程 `Get-NetTCPConnection -LocalPort 13628`，不再杀所有 node 进程
+**Symptom**: After reinstall, the Bridge doesn't restart and the WebUI shows old code
+**Root Cause**: In reinstall.ps1, `Get-Process -Name "node"` kills ALL node processes (including other applications'), possibly killing the wrong process or missing the Bridge process
+**Solution**: Only look up the process by port with `Get-NetTCPConnection -LocalPort 13628`; no longer kill all node processes
 
 ---
 
-#89 ✅（#55 回归）
-**现象**：打印确认框勾选选项后，Fluidd 控制台报 `unable to parse True`，设备报错 0003-0529-0000-0001
-**根因**：`confirm_print.js` 和 `start_print.js` 中 `req.query.auto_bed_leveling === "1"` 返回 JavaScript 布尔值 `true`，JSON 序列化后 Moonraker 的 `start_print_advanced` 将其转为 G-code 中的 `AUTO_BED_LEVELING="True"`，Klipper 无法解析字符串 `"True"`。与 #55 相同根因，改用 `server.files.start_local_print` 后参数传递方式变化导致回归
-**解决方案**：`=== "1"` (boolean) → `=== "1" ? 1 : 0` (integer)，确保 JSON 中是数字 `1`/`0`
+#89 ✅ (#55 regression)
+**Symptom**: After checking options in the print confirmation dialog, the Fluidd console reports `unable to parse True`, and the device reports error 0003-0529-0000-0001
+**Root Cause**: In `confirm_print.js` and `start_print.js`, `req.query.auto_bed_leveling === "1"` returns the JavaScript boolean `true`; after JSON serialization, Moonraker's `start_print_advanced` converts it to `AUTO_BED_LEVELING="True"` in the G-code, which Klipper can't parse. Same root cause as #55; the switch to `server.files.start_local_print` changed the parameter passing and caused the regression
+**Solution**: `=== "1"` (boolean) → `=== "1" ? 1 : 0` (integer), ensuring the JSON contains the numbers `1`/`0`
 
 ---
 
 #90 ✅
-**现象**：摄像头照片不更新，始终显示一张非当前状态的照片
-**根因**：`camera.start_monitor` 必须通过 WS/MQTT 发送到设备端才能触发 `monitor.jpg` 更新（repeater.py L133-153）。之前 WebUI 通过浏览器 WS 代理发送 `camRpc('camera.start_monitor')`，但该调用经 Bridge WS 代理转发可能不稳定。`cam_snapshot` 端点只负责获取图片，不负责触发设备更新
-**解决方案**：
-1. `cam_snapshot` 端点自动调用 `ensureCamMonitor()`，通过服务端 `callMoonrakerJsonRpc` 建立独立 WS 连接发送 `camera.start_monitor`（30秒节流）
-2. 新增 `/api/bridge/cam_start_monitor.js` 和 `/api/bridge/cam_stop_monitor.js` JSONP 端点
-3. WebUI `toggleCam()` 改用服务端 JSONP 端点替代浏览器 WS 代理的 `camRpc()`
+**Symptom**: The camera photo doesn't update, always showing a photo that isn't the current state
+**Root Cause**: `camera.start_monitor` must be sent to the device via WS/MQTT to trigger the `monitor.jpg` update (repeater.py L133-153). Previously the WebUI sent `camRpc('camera.start_monitor')` through the browser WS proxy, but forwarding that call through the Bridge WS proxy may be unstable. The `cam_snapshot` endpoint only fetches the image; it doesn't trigger the device-side update
+**Solution**:
+1. The `cam_snapshot` endpoint auto-calls `ensureCamMonitor()`, establishing an independent WS connection server-side via `callMoonrakerJsonRpc` to send `camera.start_monitor` (30-second throttle)
+2. Add the `/api/bridge/cam_start_monitor.js` and `/api/bridge/cam_stop_monitor.js` JSONP endpoints
+3. WebUI `toggleCam()` uses the server-side JSONP endpoints instead of the browser WS proxy `camRpc()`
 
 ---
 
 #91 ✅
-**现象**：打印确认框勾选选项后弹窗 "Print failed: Method not found"
-**根因**：`callMoonrakerJsonRpc("start_local_print", ...)` 方法名错误。Moonraker 端点注册路径是 `/server/files/start_local_print`（snapmakercloud.py L138-141），JSON-RPC 方法名规则是路径去掉前导 `/` 并将 `/` 替换为 `.`，即 `server.files.start_local_print`
-**解决方案**：`"start_local_print"` → `"server.files.start_local_print"`
+**Symptom**: After checking options in the print confirmation dialog, the dialog shows "Print failed: Method not found"
+**Root Cause**: `callMoonrakerJsonRpc("start_local_print", ...)` has a wrong method name. The Moonraker endpoint registration path is `/server/files/start_local_print` (snapmakercloud.py L138-141); the JSON-RPC method name rule is the path without the leading `/` with `/` replaced by `.`, i.e. `server.files.start_local_print`
+**Solution**: `"start_local_print"` → `"server.files.start_local_print"`
 
 ---
 
 #92 ✅
-**现象**：打印确认框勾选 Auto Bed Leveling 后，Fluidd 日志显示参数正确传递 `AUTO_BED_LEVELING="1"`，但设备输出 `print_task_config configuration does not do auto-leveling`，热床调平未执行。Flow Calibration 和 Timelapse 正常工作
-**根因**：G-code 参数名不正确。`klippy_apis.py` L333-335 的 `start_print_advanced` 将 options 字典的 key 转 `.upper()` 后拼成 G-code 参数。从 Snapmaker u1-klipper 开源仓库 `print_task_config.py` L965 确认：G-code 参数名是 `BED_LEVEL`（不是 `AUTO_BED_LEVELING`，也不是 `TASK_BED_LEVELING`）。L42 内部字段名 `'auto_bed_leveling'` 与 G-code 参数名 `BED_LEVEL` 不同，这是 Snapmaker 的命名不一致
-**解决方案**：options key 从 `auto_bed_leveling`/`task_bed_leveling` → `bed_level`（v5.8.3），`klippy_apis.py` 转 `.upper()` 后生成 `BED_LEVEL="1"`，匹配 `print_task_config.py` L965 的 `gcmd.get_int('BED_LEVEL')`。已验证通过 ✅
+**Symptom**: After checking Auto Bed Leveling in the print confirmation dialog, the Fluidd log shows the parameter is passed correctly as `AUTO_BED_LEVELING="1"`, but the device outputs `print_task_config configuration does not do auto-leveling` and bed leveling isn't executed. Flow Calibration and Timelapse work normally
+**Root Cause**: The G-code parameter name is incorrect. In `klippy_apis.py` L333-335, `start_print_advanced` uppercases the options dict keys and concatenates them into G-code parameters. Confirmed from the Snapmaker u1-klipper open-source repo `print_task_config.py` L965: the G-code parameter name is `BED_LEVEL` (not `AUTO_BED_LEVELING`, and not `TASK_BED_LEVELING`). At L42 the internal field name `'auto_bed_leveling'` differs from the G-code parameter name `BED_LEVEL` — this is Snapmaker's naming inconsistency
+**Solution**: Change the options key from `auto_bed_leveling`/`task_bed_leveling` → `bed_level` (v5.8.3); after `.upper()` in `klippy_apis.py` it generates `BED_LEVEL="1"`, matching `gcmd.get_int('BED_LEVEL')` in `print_task_config.py` L965. Verified ✅
 
 ---
 
 #93 ✅
-**现象**：WebUI 摄像头照片不更新，点击摄像头按钮后 monitor.jpg 始终是同一张图
-**根因**：`camera.start_monitor` 参数缺失。通过逆向 OrcaSlicer Flutter Web (`main.dart.js` L131485-131487) 发现，OrcaSlicer 传参 `{ domain: "lan", interval: 0, expect_pw: true }`，而 Bridge 只传了 `{ req_id: reqId }`。`repeater.py` 的 `_handle_camera_timelapse_request` 通过 MQTT 转发到设备端闭源 lmd 进程，缺少 `domain` 参数导致 lmd 不响应
-**解决方案**：`camera.start_monitor` 参数改为 `{ domain: "lan", interval: 0, expect_pw: true }`（v5.9.0），`camera.stop_monitor` 参数改为 `{ domain: "lan" }`。已验证通过 ✅
+**Symptom**: The WebUI camera photo doesn't update; after clicking the camera button, monitor.jpg is always the same image
+**Root Cause**: Missing parameters in `camera.start_monitor`. By reverse-engineering the OrcaSlicer Flutter Web (`main.dart.js` L131485-131487), OrcaSlicer passes `{ domain: "lan", interval: 0, expect_pw: true }`, while the Bridge only passes `{ req_id: reqId }`. `repeater.py`'s `_handle_camera_timelapse_request` forwards via MQTT to the device-side closed-source lmd process; without the `domain` parameter, lmd doesn't respond
+**Solution**: Change `camera.start_monitor` parameters to `{ domain: "lan", interval: 0, expect_pw: true }` (v5.9.0), and `camera.stop_monitor` parameters to `{ domain: "lan" }`. Verified ✅
 
 ---
 
 #94 ✅
-**现象**：WebUI Control 模块温度/风扇/速度等信息不自动更新，点模块刷新按钮无效，只有点顶栏刷新（location.reload）才更新
-**根因**：1. `refreshCtrl()` 是空函数，没有实现主动查询；2. BambuStudio WebView 环境可能限制 WS `notify_status_update` 推送，导致 `upd()` 不被触发
-**解决方案**：1. 实现 `refreshCtrl()` → 调用 `queryStatus()` 通过 `printer.objects.query` 主动查询；2. 添加 2 秒定时轮询 `setInterval(queryStatus, 2000)` 作为 WS 推送的后备（v5.9.0）。已验证通过 ✅
+**Symptom**: WebUI Control module temperature/fan/speed info doesn't auto-update; clicking the module refresh button does nothing; only the top-bar refresh (location.reload) updates
+**Root Cause**: 1. `refreshCtrl()` is an empty function with no proactive query implemented; 2. the BambuStudio WebView environment may restrict WS `notify_status_update` pushes, so `upd()` isn't triggered
+**Solution**: 1. Implement `refreshCtrl()` → call `queryStatus()` for proactive queries via `printer.objects.query`; 2. add a 2-second polling `setInterval(queryStatus, 2000)` as a fallback for WS pushes (v5.9.0). Verified ✅
 
 ---
 
 #95 ✅
-**现象**：Model Fan 点 50% 和 100% 都是 100% 风速；Cavity Fan 点 100% 只显示 1%。速度倍率正常
-**根因**：v5.10.0 改用定制端点后风扇参数范围错误。1. `main_fan`：传 `{speed: Math.round(pct*2.55)}`（0-255），但 Klipper `_handle_control_main_fan`（fan.py L148-153）期望 `S` 范围 0-100，超过 100 被 clamp。50%→128→clamp 100%，100%→255→clamp 100%。2. `generic_fan`：传 `{speed: pct/100}`（0-1 浮点），但 Moonraker `klippy_apis.py` L233 用 `get_int('speed', 0)` 取整，1.0→1。Klipper `_handle_control_generic_fan`（fan_generic.py L25-30）做 `1/100=0.01`，100% 只显示 1%
-**解决方案**：`setFan()` 两个分支都改为直接传 `pct`（0-100 整数百分比），匹配 Klipper 端 `S` 参数的 0-100 范围（v5.10.1）
+**Symptom**: Model Fan at 50% and 100% both give 100% fan speed; Cavity Fan at 100% only shows 1%. Speed multiplier works normally
+**Root Cause**: After v5.10.0 switched to custom endpoints, the fan parameter ranges are wrong. 1. `main_fan`: passes `{speed: Math.round(pct*2.55)}` (0-255), but Klipper `_handle_control_main_fan` (fan.py L148-153) expects `S` in the range 0-100; values above 100 are clamped. 50%→128→clamped to 100%, 100%→255→clamped to 100%. 2. `generic_fan`: passes `{speed: pct/100}` (0-1 float), but Moonraker `klippy_apis.py` L233 uses `get_int('speed', 0)` to round, 1.0→1. Klipper `_handle_control_generic_fan` (fan_generic.py L25-30) does `1/100=0.01`, so 100% only shows 1%
+**Solution**: In `setFan()`, both branches pass `pct` directly (0-100 integer percent), matching the 0-100 range of the `S` parameter on the Klipper side (v5.10.1)
 
 ---
 
 #96 ✅
-**现象**：打印确认框只显示设备上的耗材信息，无法知道 gcode 需要什么耗材，也无法自动匹配物理槽位
-**根因**：`showPrintDialog` 只接收 `print_task.json` 数据（设备端耗材），未获取 gcode 元数据中的 `filament_type`/`filament_used_mm`/`filament_colour`，无法建立 gcode 槽位→物理槽位的映射
-**解决方案**：1. `onPendingPrint`/`printFile` 先通过 `bridgeGET('/server/files/metadata?filename=xxx')` 获取 gcode 元数据；2. `showPrintDialog(name, task, meta)` 新增 meta 参数，解析 `filament_type`（可能是分号分隔字符串需 split）、`filament_used_mm`、`filament_colour`；3. 自动按 `filament_type` 大小写不敏感匹配物理槽位；4. `doPrint()` 构建 `extruder_map_table: [[logical,physical],...]` 仅含使用槽位；5. server.js 两个端点解析 JSON 字符串参数传入 options（v5.12.0）
+**Symptom**: The print confirmation dialog only shows the filament info on the device; it can't know what filament the gcode needs, nor auto-match physical slots
+**Root Cause**: `showPrintDialog` only receives `print_task.json` data (device-side filaments); it doesn't fetch `filament_type`/`filament_used_mm`/`filament_colour` from the gcode metadata, so it can't build a gcode-slot → physical-slot mapping
+**Solution**: 1. `onPendingPrint`/`printFile` first fetch gcode metadata via `bridgeGET('/server/files/metadata?filename=xxx')`; 2. `showPrintDialog(name, task, meta)` adds a meta parameter, parsing `filament_type` (may be a semicolon-separated string requiring split), `filament_used_mm`, `filament_colour`; 3. auto-match physical slots case-insensitively by `filament_type`; 4. `doPrint()` builds `extruder_map_table: [[logical,physical],...]` containing only used slots; 5. server.js two endpoints parse JSON string parameters into options (v5.12.0)
 
 ---
 
 #97 ✅
-**现象**：`bridgePOST` 传递数组参数时，`String([[0,1],[1,0]])` 变成 `"0,1,1,0"` 无法还原结构
-**根因**：`bridgePOST` 将 body 转为 query string，对复杂类型只做 `String(v)`，丢失数组结构
-**解决方案**：对 `extruder_map_table` 先 `JSON.stringify(mapTable)` 再传入，server.js 端用 `JSON.parse(req.query.extruder_map_table)` 还原（v5.12.0）
+**Symptom**: When `bridgePOST` passes array parameters, `String([[0,1],[1,0]])` becomes `"0,1,1,0"` and the structure can't be restored
+**Root Cause**: `bridgePOST` converts the body to a query string, using only `String(v)` for complex types, losing the array structure
+**Solution**: `JSON.stringify(mapTable)` first, then pass it; server.js restores with `JSON.parse(req.query.extruder_map_table)` (v5.12.0)
 
 ---
 
 #98 ✅
-**现象**：`extruder_map_table` 参数传入 Klipper 后不被识别，`SET_PRINT_TASK_PARAMETERS` 收不到映射表
-**根因**：`klippy_apis.py` L333-335 将 options key 转 `.upper()` 后拼成 G-code 参数，`extruder_map_table` → `EXTRUDER_MAP_TABLE`，但 `print_task_config.py` L963 期望的参数名是 `MAP_TABLE`，不是 `EXTRUDER_MAP_TABLE`
-**解决方案**：server.js 中将 `options.extruder_map_table` 改为 `options.map_table`，这样 `.upper()` 后变成 `MAP_TABLE`，匹配 Klipper 期望的参数名（v5.12.1）
+**Symptom**: The `extruder_map_table` parameter isn't recognized after being passed to Klipper; `SET_PRINT_TASK_PARAMETERS` doesn't receive the mapping table
+**Root Cause**: `klippy_apis.py` L333-335 uppercases options keys into G-code parameters, `extruder_map_table` → `EXTRUDER_MAP_TABLE`, but `print_task_config.py` L963 expects the parameter name `MAP_TABLE`, not `EXTRUDER_MAP_TABLE`
+**Solution**: In server.js, change `options.extruder_map_table` to `options.map_table`; after `.upper()` it becomes `MAP_TABLE`, matching the parameter name Klipper expects (v5.12.1)
 
 ---
 
 #99 ✅
-**现象**：耗材类型 "Snapmaker PETG" 与 "Generic PETG" 匹配失败，`===` 严格比较不通过
-**根因**：耗材类型字符串包含品牌前缀（如 "Snapmaker PETG"、"Generic PETG HF"），直接 `===` 比较无法匹配同类型不同品牌的耗材
-**解决方案**：`extractFilType()` 函数从类型字符串中提取核心关键词（遍历 `FILAMENT_TYPES` 数组做 `indexOf` 匹配），"Snapmaker PETG" → "PETG"，"Generic PETG HF" → "PETG"（v5.14.0）
+**Symptom**: Filament type "Snapmaker PETG" and "Generic PETG" fail to match; the strict `===` comparison doesn't pass
+**Root Cause**: Filament type strings contain brand prefixes (e.g. "Snapmaker PETG", "Generic PETG HF"); a direct `===` comparison can't match same-type filaments from different brands
+**Solution**: The `extractFilType()` function extracts the core keyword from the type string (iterating the `FILAMENT_TYPES` array with `indexOf` matching); "Snapmaker PETG" → "PETG", "Generic PETG HF" → "PETG" (v5.14.0)
 
 ---
 
 #100 ✅
-**现象**：BambuStudio WebView 中点击 About 页面链接无法跳转到外部浏览器，`window.open()` 和 `<a target="_blank">` 均被拦截
-**根因**：1. BambuStudio `PrinterWebView`（wxWebView/WebKit）拦截 `window.open` 和 `<a target="_blank">`；2. `bridgeGET` 对含 query string 的路径直接追加 `.js`，导致 `/api/bridge/open_external?url=xxx.js` 而非 `/api/bridge/open_external.js?url=xxx`，Express 路由匹配失败
-**解决方案**：1. Bridge 服务端新增 `/api/bridge/open_external.js` JSONP 端点，使用 `child_process.exec` 调用系统默认浏览器；2. 修复 `bridgeGET`：当 path 含 `?` 时用 `path.replace('?', '.js?')` 将 `.js` 插到 `?` 前面，而非追加到末尾。安全限制：只允许 `http://` 或 `https://` 开头的 URL（v5.16.0）
+**Symptom**: In the BambuStudio WebView, clicking the About page link can't jump to an external browser; both `window.open()` and `<a target="_blank">` are blocked
+**Root Cause**: 1. BambuStudio `PrinterWebView` (wxWebView/WebKit) blocks `window.open` and `<a target="_blank">`; 2. `bridgeGET` appends `.js` directly to paths containing a query string, producing `/api/bridge/open_external?url=xxx.js` instead of `/api/bridge/open_external.js?url=xxx`, so the Express route match fails
+**Solution**: 1. Add the `/api/bridge/open_external.js` JSONP endpoint server-side, using `child_process.exec` to open the system default browser; 2. fix `bridgeGET`: when the path contains `?`, use `path.replace('?', '.js?')` to insert `.js` before `?` rather than appending at the end. Security restriction: only URLs starting with `http://` or `https://` are allowed (v5.16.0)
 
 ---
 
 #101 ✅
-**现象**：用户在打印确认框选择第二个挤出头（黑色PETG），但实际打印使用第一个挤出头（橙色PETG）。Fluidd 控制台显示 `extruder -> extruder`，T0 命令未被映射
-**根因**：`SDCARD_PRINT_FILE_WITH_PARAMETERS` 调用 `cmd_SET_PRINT_TASK_PARAMETERS`（print_task_config.py L1038），该函数只更新 `extruder_map_table`，**没有同步更新 `reprint_info["extruder_map_table"]`**。而 `virtual_sdcard.py` L2107 处理 T0 命令时读取 `reprint_info["extruder_map_table"]`，映射表为默认值 `[0,1,2,3]`，T0 映射到物理挤出头 0。对比 `cmd_SET_PRINT_EXTRUDER_MAP`（L494-495）同时更新两者
-**解决方案**：放弃 `server.files.start_local_print`（生成 `SDCARD_PRINT_FILE_WITH_PARAMETERS`），改用 OrcaSlicer 分步方式：先 `SET_PRINT_EXTRUDER_MAP`（同时更新两者）→ `SET_PRINT_USED_EXTRUDERS` → `SET_PRINT_PREFERENCES` → `printer.print.start`（生成 `SDCARD_PRINT_FILE` 不带 options）。逆向分析 `main.dart.js` L36935/L131518 确认此流程（v5.16.1）
+**Symptom**: The user selects the second extruder (black PETG) in the print confirmation dialog, but the actual print uses the first extruder (orange PETG). The Fluidd console shows `extruder -> extruder`, and the T0 command isn't remapped
+**Root Cause**: `SDCARD_PRINT_FILE_WITH_PARAMETERS` calls `cmd_SET_PRINT_TASK_PARAMETERS` (print_task_config.py L1038); this function only updates `extruder_map_table` and **doesn't synchronously update `reprint_info["extruder_map_table"]`**. Meanwhile `virtual_sdcard.py` L2107 reads `reprint_info["extruder_map_table"]` when handling the T0 command; with the default mapping `[0,1,2,3]`, T0 maps to physical extruder 0. By contrast, `cmd_SET_PRINT_EXTRUDER_MAP` (L494-495) updates both
+**Solution**: Drop `server.files.start_local_print` (which generates `SDCARD_PRINT_FILE_WITH_PARAMETERS`) and use the OrcaSlicer stepwise approach: first `SET_PRINT_EXTRUDER_MAP` (updates both) → `SET_PRINT_USED_EXTRUDERS` → `SET_PRINT_PREFERENCES` → `printer.print.start` (generates `SDCARD_PRINT_FILE` without options). Reverse analysis of `main.dart.js` L36935/L131518 confirms this flow (v5.16.1)
 
 ---
 
 #102 ✅
-**现象**：`SET_PRINT_USED_EXTRUDERS EXTRUDERS=1` 在某些场景下标记错误的挤出头。例如 mapTable=`[[0,0]]` 时发送 `EXTRUDERS=1`（数量），Klipper 解析为 `used_extruders=[1]`（索引），标记物理挤出头 1 而非 0
-**根因**：`cmd_SET_PRINT_USED_EXTRUDERS`（print_task_config.py L738-741）用 `extruders_str.split(',')` 解析参数为索引列表 `[int(value) for value in extruders_str.split(',')]`，期望逗号分隔的挤出头索引（如 `"0,1"`），而非数量（如 `"1"` 或 `"2"`）。当只有一个索引时 `"1"` 恰好被解析为 `[1]`，在 mapTable=`[[0,1]]` 场景下结果正确，但在 mapTable=`[[0,0]]` 场景下 `usedExtruders.length=1` 发送 `EXTRUDERS=1`，Klipper 解析为索引 1 而非 0
-**解决方案**：`usedExtruders.length`（数量）→ `usedExtruders.join(',')`（逗号分隔索引列表），如 `EXTRUDERS=0,1` 或 `EXTRUDERS=0`（v5.16.1）
+**Symptom**: `SET_PRINT_USED_EXTRUDERS EXTRUDERS=1` marks the wrong extruder in some scenarios. For example, with mapTable=`[[0,0]]`, it sends `EXTRUDERS=1` (a count), which Klipper parses as `used_extruders=[1]` (an index), marking physical extruder 1 instead of 0
+**Root Cause**: `cmd_SET_PRINT_USED_EXTRUDERS` (print_task_config.py L738-741) parses the parameter with `extruders_str.split(',')` into a list of indices `[int(value) for value in extruders_str.split(',')]`, expecting a comma-separated list of extruder indices (e.g. `"0,1"`), not a count (e.g. `"1"` or `"2"`). With a single index, `"1"` happens to parse as `[1]`, correct in the mapTable=`[[0,1]]` scenario; but with mapTable=`[[0,0]]`, `usedExtruders.length=1` sends `EXTRUDERS=1`, which Klipper parses as index 1 rather than 0
+**Solution**: `usedExtruders.length` (count) → `usedExtruders.join(',')` (comma-separated index list), e.g. `EXTRUDERS=0,1` or `EXTRUDERS=0` (v5.16.1)
 
 ---
 
-#103 ❌ BambuStudio 固有限制
-**现象**：BambuStudio 生成的 gcode 文件在 Snapmaker U1 设备触摸面板上直接打印时提示"未识别的gcode类型"，但通过 WebUI 打印确认框可以正常打印
-**根因**：设备面板闭源触摸屏固件在直接打印 gcode 时检查文件中的 EXECUTABLE_BLOCK 内容。BambuStudio 生成的 EXECUTABLE_BLOCK 包含某些特征（如 EXCLUDE_OBJECT 定义、FEATURE→TYPE 关键字差异等）导致不被识别。通过多轮对比测试确认：
-1. HEADER 标识符无关（改成 BambuStudio 标识的 OrcaSlicer 文件仍可识别）
-2. CONFIG_BLOCK 位置是关键（OrcaSlicer 在末尾，BambuStudio 在开头）——Moonraker `parse_filament_type` 只搜索 `footer_data`（文件末尾 1 MiB），BambuStudio 的 CONFIG_BLOCK 在开头无法被解析
-3. 即使 CONFIG 移到末尾，BambuStudio 的 EXECUTABLE_BLOCK 内容仍被设备面板拒绝
-4. OrcaSlicer HEADER+THUMB+CONFIG + BambuStudio EXEC → 不识别，确认问题在 EXECUTABLE_BLOCK
-**解决方案**：
-1. `patchGcodeLayout()` 在 Bridge 上传 gcode 时自动重组文件结构（CONFIG_BLOCK 移到末尾）→ 修复 WebUI 耗材信息解析 ✅
-2. 通过 WebUI 打印确认框使用 OrcaSlicer 分步方式（SET_PRINT_EXTRUDER_MAP → SET_PRINT_USED_EXTRUDERS → SET_PRINT_PREFERENCES → printer.print.start）→ 耗材映射正确 ✅
-3. 设备面板直接打印 BambuStudio gcode 仍不识别——闭源触摸屏固件检查 EXECUTABLE_BLOCK，无法从外部修复 ❌
-4. **结论**：BambuStudio gcode 只能通过 WebUI 打印，不支持设备面板直接打印。此为设备固件限制，非兼容包 bug
+#103 ❌ BambuStudio Inherent Limit
+**Symptom**: G-code files generated by BambuStudio, when printed directly from the Snapmaker U1 device touch panel, show "unrecognized gcode type"; but they print normally through the WebUI print confirmation dialog
+**Root Cause**: The closed-source touchscreen firmware on the device panel checks the EXECUTABLE_BLOCK content when printing gcode directly. The EXECUTABLE_BLOCK generated by BambuStudio contains certain characteristics (e.g. EXCLUDE_OBJECT definitions, FEATURE→TYPE keyword differences) that prevent recognition. Confirmed through multiple rounds of comparison testing:
+1. The HEADER identifier is irrelevant (OrcaSlicer files relabeled with BambuStudio markers are still recognized)
+2. The CONFIG_BLOCK position is key (OrcaSlicer puts it at the end, BambuStudio at the beginning) — Moonraker `parse_filament_type` only searches `footer_data` (the last 1 MiB of the file); BambuStudio's CONFIG_BLOCK at the beginning can't be parsed
+3. Even with CONFIG moved to the end, BambuStudio's EXECUTABLE_BLOCK content is still rejected by the device panel
+4. OrcaSlicer HEADER+THUMB+CONFIG + BambuStudio EXEC → not recognized; confirms the problem is in EXECUTABLE_BLOCK
+**Solution**:
+1. `patchGcodeLayout()` automatically restructures the file when the Bridge uploads gcode (CONFIG_BLOCK moved to the end) → fixes WebUI filament info parsing ✅
+2. Use the OrcaSlicer stepwise approach through the WebUI print confirmation dialog (SET_PRINT_EXTRUDER_MAP → SET_PRINT_USED_EXTRUDERS → SET_PRINT_PREFERENCES → printer.print.start) → filament mapping correct ✅
+3. Direct panel printing of BambuStudio gcode is still not recognized — the closed-source touchscreen firmware checks EXECUTABLE_BLOCK and can't be fixed externally ❌
+4. **Conclusion**: BambuStudio gcode can only be printed through the WebUI; device-panel direct printing is not supported. This is a device firmware limitation, not a compatibility pack bug
 
 ---
 
 #104 ✅
-**现象**：耗材颜色匹配不准确，同类型多个物理槽位时颜色相近的匹配效果差。例如橙色和红色在 RGB 空间距离较近但视觉差异明显
-**根因**：`colorDist()` 使用 RGB 欧几里得距离计算颜色差异，RGB 空间不是感知均匀的——人眼对绿色变化更敏感，对蓝色变化较不敏感。OrcaSlicer 使用 CIEDE2000 算法（Lab 色彩空间），这是工业标准的感知均匀颜色差异计算方法（逆向分析 `main.dart.js` L144042-L144098 确认）
-**解决方案**：将 `colorDist()` 从 RGB 欧几里得距离升级为 CIEDE2000 算法（v5.18.0）：
-1. `rgbToLab(r,g,b)`：sRGB → 线性 RGB → XYZ → CIELAB 转换
-2. `ciede2000(lab1,lab2)`：CIEDE2000 ΔE 计算（含 C'、h'、SL、SC、SH、RT 旋转项）
-3. `colorDist(a,b)` 改为调用 `ciede2000(rgbToLab(...), rgbToLab(...))`
+**Symptom**: Filament color matching is inaccurate; with multiple physical slots of the same type, close colors match poorly. For example, orange and red are close in RGB space but visually quite different
+**Root Cause**: `colorDist()` uses RGB Euclidean distance for color difference; RGB space isn't perceptually uniform — the human eye is more sensitive to green changes and less sensitive to blue changes. OrcaSlicer uses the CIEDE2000 algorithm (Lab color space), the industry-standard perceptually uniform color difference method (confirmed by reverse analysis of `main.dart.js` L144042-L144098)
+**Solution**: Upgrade `colorDist()` from RGB Euclidean distance to the CIEDE2000 algorithm (v5.18.0):
+1. `rgbToLab(r,g,b)`: sRGB → linear RGB → XYZ → CIELAB conversion
+2. `ciede2000(lab1,lab2)`: CIEDE2000 ΔE computation (including C', h', SL, SC, SH, RT rotation terms)
+3. `colorDist(a,b)` changed to call `ciede2000(rgbToLab(...), rgbToLab(...))`
 
 ---
 
 #105 ✅
-**现象**：WebUI 打印进度只显示百分比（如 "45%"），不能显示当前是哪一层（如 "56/125 layers"）。`jobLayer` 始终显示 "0/0"
-**根因**：BambuStudio 兼容包的机器配置 `fdm_machine_common.json` 中 `layer_change_gcode` 为空字符串 `""`，导致生成的 gcode 中缺少逐层 `SET_PRINT_STATS_INFO` 命令。Klipper `print_stats.info.current_layer` 始终为 0。对比 OrcaSlicer gcode：每层变化时插入 `SET_PRINT_STATS_INFO TOTAL_LAYER=125 CURRENT_LAYER=N`。WebUI 代码（L1209）已正确读取 `ps.info.current_layer` 和 `ps.info.total_layer`，只是 Klipper 端没有数据
-**解决方案**：`layer_change_gcode` 从 `""` 改为 `"SET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER={layer_num}"`（v5.18.1）。注意：此修改只影响新生成的 gcode，已上传的旧 gcode 需要重新切片
+**Symptom**: WebUI print progress only shows a percentage (e.g. "45%"), not the current layer (e.g. "56/125 layers"). `jobLayer` always shows "0/0"
+**Root Cause**: In the BambuStudio compatibility pack's machine config `fdm_machine_common.json`, `layer_change_gcode` is the empty string `""`, so the generated gcode lacks the per-layer `SET_PRINT_STATS_INFO` command. Klipper `print_stats.info.current_layer` is always 0. Comparing OrcaSlicer gcode: it inserts `SET_PRINT_STATS_INFO TOTAL_LAYER=125 CURRENT_LAYER=N` on every layer change. The WebUI code (L1209) correctly reads `ps.info.current_layer` and `ps.info.total_layer`; the Klipper side just has no data
+**Solution**: Change `layer_change_gcode` from `""` to `"SET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER={layer_num}"` (v5.18.1). Note: this modification only affects newly generated gcode; already-uploaded old gcode needs to be re-sliced
 
 ---
 
 #106 ✅
-**现象**：通过 WebUI 打印确认框映射耗材后，设备面板上的耗材颜色/类型信息被覆盖为 gcode 中声明的值（如设备上蓝色 PLA 变成 gcode 预设的红色 PLA）
-**根因**：打印流程中发送 `SET_PRINT_FILAMENT_CONFIG CONFIG_EXTRUDER='i' FILAMENT_TYPE='PLA' ... SAVE='1' VENDOR='Generic'`，用 gcode 元数据中的耗材信息（来自 BambuStudio 预设）覆盖了设备上物理耗材的实际信息。`SAVE='1'` 使覆盖持久化。OrcaSlicer 的打印确认流程不使用 `SET_PRINT_FILAMENT_CONFIG`（仅在耗材编辑页面单独调用），也不使用 `SET_PRINT_TASK_PARAMETERS FILAMENT_TYPE=[...]`
-**解决方案**：从打印确认流程中移除 `SET_PRINT_FILAMENT_CONFIG` 和 `SET_PRINT_TASK_PARAMETERS FILAMENT_TYPE=[...]`（v5.19.0）。设备已通过 `print_task.json` 知道自己的物理耗材信息，`SET_PRINT_EXTRUDER_MAP` 已建立映射关系，无需用 gcode 的耗材信息覆盖设备配置
+**Symptom**: After mapping filaments through the WebUI print confirmation dialog, the filament color/type info on the device panel gets overwritten with the values declared in the gcode (e.g. blue PLA on the device becomes the gcode preset's red PLA)
+**Root Cause**: The print flow sends `SET_PRINT_FILAMENT_CONFIG CONFIG_EXTRUDER='i' FILAMENT_TYPE='PLA' ... SAVE='1' VENDOR='Generic'`, overwriting the actual physical filament info on the device with the filament info from the gcode metadata (from BambuStudio presets). `SAVE='1'` makes the override persistent. OrcaSlicer's print confirmation flow doesn't use `SET_PRINT_FILAMENT_CONFIG` (only called separately on the filament edit page), nor `SET_PRINT_TASK_PARAMETERS FILAMENT_TYPE=[...]`
+**Solution**: Remove `SET_PRINT_FILAMENT_CONFIG` and `SET_PRINT_TASK_PARAMETERS FILAMENT_TYPE=[...]` from the print confirmation flow (v5.19.0). The device already knows its own physical filament info via `print_task.json`, and `SET_PRINT_EXTRUDER_MAP` already establishes the mapping; there's no need to overwrite device config with the gcode's filament info
 
 ---
 
 #107 ✅
-**现象**：AI Lab 页面一片空白，问答助手浮动按钮也不显示
-**根因**：webui.html 清理旧 AI Lab HTML 时（Node.js 脚本删除 L230-288、L538-706、L1543-1967），误删了 `<div id="ailab-content">` 空容器（原来在 L538-706 范围内）。ailab.js 的 `initAILab()` IIFE 中 `document.getElementById('ailab-content')` 返回 null → 直接 return，所有 HTML 注入和 QA Fab/Popup 创建都被跳过
-**解决方案**：在 `about-content` 和 `<script>` 之间补回 `<div id="ailab-content" style="display:none;width:100%;height:100%;overflow:hidden;"></div>`（v5.27.0）
+**Symptom**: The AI Lab page is completely blank, and the Q&A assistant floating button doesn't show either
+**Root Cause**: When webui.html cleaned up the old AI Lab HTML (Node.js script deleting L230-288, L538-706, L1543-1967), it accidentally deleted the empty `<div id="ailab-content">` container (originally within L538-706). In ailab.js's `initAILab()` IIFE, `document.getElementById('ailab-content')` returns null → returns immediately, skipping all HTML injection and QA Fab/Popup creation
+**Solution**: Restore `<div id="ailab-content" style="display:none;width:100%;height:100%;overflow:hidden;"></div>` between `about-content` and `<script>` (v5.27.0)
 
 ---
 
 #108 ✅
-**现象**：reinstall 后 AI Lab 仍一片空白，问答助手浮标不显示。浏览器控制台 ailab.js 和 ailab.css 加载 404
-**根因**：server.js 没有 `express.static(WEB_DIR)`，仅对 `/`、`/snapmaker.png`、`/fluidd/*` 做了显式路由。`/ailab.css` 和 `/ailab.js` 请求落到 `app.all("/{*path}")` catch-all 代理，被转发到 Moonraker 打印机返回无用响应
-**解决方案**：在 `/snapmaker.png` 路由后添加 `ailab.css` 和 `ailab.js` 的显式路由（参照 voxelflow 模式用 `app.get("/ailab.css", ...)`，不用 `express.static(WEB_DIR)` 避免干扰 API 路由）（v5.27.0）
+**Symptom**: After reinstall, AI Lab is still completely blank and the Q&A assistant floating button doesn't show. The browser console shows ailab.js and ailab.css loading with 404
+**Root Cause**: server.js has no `express.static(WEB_DIR)`; it only has explicit routes for `/`, `/snapmaker.png`, `/fluidd/*`. Requests for `/ailab.css` and `/ailab.js` fall into the `app.all("/{*path}")` catch-all proxy and get forwarded to the Moonraker printer, which returns useless responses
+**Solution**: After the `/snapmaker.png` route, add explicit routes for `ailab.css` and `ailab.js` (following the voxelflow pattern with `app.get("/ailab.css", ...)`; don't use `express.static(WEB_DIR)` to avoid interfering with API routes) (v5.27.0)
 
 ---
 
 #109 ✅
-**现象**：G-code 优化三大问题 — ①本地文件下拉框为空；②上传文件后没反应，点击优化提示"请选择gcode文件"；③打印机选文件后点击优化同样提示"请选择gcode文件"
-**根因**：
-1. `aiOptSwitchTab('local')` 只切换面板可见性，未调用 `aiListGcodeFiles()` 加载文件列表
-2. 上传 FormData 字段名不匹配：前端 `formData.append('gcode', file)` vs server `files.file?.[0]`，server 收不到文件返回 `{error: "no_file"}`
-3. `optimize_gcode` 响应嵌套：server `{ok: true, result}` → 前端读 `r.optimized_gcode_name` 为 undefined（应在 `r.result.optimized_gcode_name`）；`applied_ops` 字段名应为 `applied_operations`
-4. 打印机 fetch 异步下载未完成时用户过早点击优化按钮
-**解决方案**：
-1. `aiOptSwitchTab` 中 `source==='local'` 时调用 `aiListGcodeFiles()`
-2. server `files.file?.[0]` → `files.gcode?.[0]`；前端加 loading 状态和 file input reset
-3. server `{ok: true, result}` → `{ok: true, ...result}` flatten；前端 `applied_ops` → `applied_operations`
-4. `aiOptFetchAndPreview` 下载期间 disable 优化按钮显示"下载中..."，完成后恢复（v5.27.0）
+**Symptom**: Three major G-code optimization issues — ①the local file dropdown is empty; ②after uploading a file nothing happens, clicking optimize prompts "please select a gcode file"; ③after selecting a file from the printer, clicking optimize also prompts "please select a gcode file"
+**Root Cause**:
+1. `aiOptSwitchTab('local')` only switches panel visibility; it doesn't call `aiListGcodeFiles()` to load the file list
+2. The upload FormData field name doesn't match: frontend `formData.append('gcode', file)` vs server `files.file?.[0]`; the server doesn't receive the file and returns `{error: "no_file"}`
+3. `optimize_gcode` response nesting: server `{ok: true, result}` → frontend reads `r.optimized_gcode_name` as undefined (should be `r.result.optimized_gcode_name`); the field name `applied_ops` should be `applied_operations`
+4. The user clicks the optimize button too early while the printer fetch async download hasn't completed
+**Solution**:
+1. Call `aiListGcodeFiles()` in `aiOptSwitchTab` when `source==='local'`
+2. Server `files.file?.[0]` → `files.gcode?.[0]`; frontend adds a loading state and file input reset
+3. Server `{ok: true, result}` → `{ok: true, ...result}` flatten; frontend `applied_ops` → `applied_operations`
+4. During the `aiOptFetchAndPreview` download, disable the optimize button showing "Downloading...", restore after completion (v5.27.0)
 
 ---
 
 #110 ✅
-**现象**：G-code 优化对 U1 真实多色打印文件破坏性严重 — `PRINT_START`、`SM_PRINT_AUTO_FEED`、`SM_PRINT_FLOW_CALIBRATE`、`DEFECT_DETECTION_START` 等 U1 专有命令被 `replace_start_gcode` 暴力替换为通用 `G28/M82/M109`，导致耗材自动进料、流量校准、缺陷检测功能丢失
-**根因**：`optimizeGcode` 中 `replace_start_gcode` 操作找到 `;LAYER:0` 或首个含 E 值的 G1 行后，将之前所有内容替换为硬编码的 U1_START_GCODE 模板。但 U1 切片器（VoxelFlow）生成的 start gcode 包含大量专有命令（PRINT_START/SM_PRINT_*/DEFECT_*），这些命令是 U1 打印流程必需的
-**解决方案**：在 `optimizeGcode` 中检测 gcode 是否包含 U1 专有命令（`PRINT_START`/`SM_PRINT_AUTO_FEED`/`SM_PRINT_FLOW_CALIBRATE`/`DEFECT_DETECTION`），若包含则跳过 `replace_start_gcode` 和 `replace_end_gcode`，只保留安全的优化操作（温度/速度/风扇/回抽/腔体风扇等）（v5.27.0）
+**Symptom**: G-code optimization is severely destructive to real U1 multicolor print files — U1-specific commands like `PRINT_START`, `SM_PRINT_AUTO_FEED`, `SM_PRINT_FLOW_CALIBRATE`, `DEFECT_DETECTION_START` get brutally replaced by `replace_start_gcode` with generic `G28/M82/M109`, losing auto filament feed, flow calibration, and defect detection functionality
+**Root Cause**: In `optimizeGcode`, the `replace_start_gcode` operation finds `;LAYER:0` or the first G1 line containing an E value, then replaces everything before it with a hardcoded U1_START_GCODE template. But the start gcode generated by the U1 slicer (VoxelFlow) contains many proprietary commands (PRINT_START/SM_PRINT_*/DEFECT_*), which are required for the U1 print flow
+**Solution**: In `optimizeGcode`, detect whether the gcode contains U1-specific commands (`PRINT_START`/`SM_PRINT_AUTO_FEED`/`SM_PRINT_FLOW_CALIBRATE`/`DEFECT_DETECTION`); if so, skip `replace_start_gcode` and `replace_end_gcode` and keep only safe optimization operations (temperature/speed/fan/retraction/chamber fan, etc.) (v5.27.0)
 
 ---
 
 #111 ✅
-**现象**：G-code 优化对比预览中，只要有一行被插入，插入行之后的所有行都被标记为"差异"（红色/绿色），即使内容完全相同。例如优化只在第 100 行插入了一行，第 100-2000 行全部显示为差异
-**根因**：`aiOptLoadOptimized` 使用朴素逐行对比（`origLines[i] !== optLines[i]`），按索引逐行比较。当有一行插入时，优化后文件的所有后续行索引偏移 1，导致从插入点开始所有行都被判定为"不同"
-**解决方案**：替换为 LCS（最长公共子序列）diff 算法（v5.28.0）：
-1. `aiOptComputeDiff`：标准 DP 构建 LCS 表 + 回溯生成 diff 条目（equal/delete/insert/change）
-2. 连续 delete+insert 合并为 change（语义更准确）
-3. >3000 行降级到 `aiOptHashDiff`（前瞻匹配块级 diff，避免 O(n²) 内存）
-4. diff 信息栏从"差异: N 处"改为"差异: N 处 (X 新增, Y 删除, Z 修改)"
+**Symptom**: In the G-code optimization comparison preview, as long as one line is inserted, all lines after the insertion are marked as "different" (red/green), even if the content is completely identical. For example, if optimization only inserts one line at line 100, lines 100-2000 all show as differences
+**Root Cause**: `aiOptLoadOptimized` uses a naive line-by-line comparison (`origLines[i] !== optLines[i]`), comparing by index. When one line is inserted, all subsequent lines in the optimized file are offset by 1, so every line from the insertion point on is judged "different"
+**Solution**: Replace with an LCS (longest common subsequence) diff algorithm (v5.28.0):
+1. `aiOptComputeDiff`: standard DP builds the LCS table + backtracking generates diff entries (equal/delete/insert/change)
+2. Consecutive delete+insert merged into change (semantically more accurate)
+3. >3000 lines degrade to `aiOptHashDiff` (lookahead-matching block-level diff to avoid O(n²) memory)
+4. The diff info bar changes from "differences: N" to "differences: N (X added, Y deleted, Z modified)"
 
 ---
 
 #112 ✅
-**现象**：G-code 优化声称执行了 `replace_speed`（F30000→F25000）和 `modify_temperature`（统一至 210°C/60°C），但实际 gcode 中 F30000 出现次数完全未变，温度值（178°C、138°C、228°C、80°C）也原样保留。5 项优化操作中仅 1 项（add_retract）实际生效
-**根因**：
-1. `replace_speed`：AI 返回的 `original_speed` 可能缺少 `F` 前缀（如 `"30000"` 而非 `"F30000"`），直接用 `new RegExp(original_speed)` 构建正则匹配不到 `F30000`
-2. `modify_temperature`：正则 `/M104 S(\d+)/` 只匹配 `M104 S228` 格式，但 Orca gcode 中参数顺序不固定（如 `M104 T0 S140`、`M109 T0 S138`），正则匹配不到；层计数用 `lines[i].includes('Layer')` 匹配 `Layer` 关键词，但 Orca 层标记是 `;LAYER:N` 格式，大小写不匹配
-3. `add_layer_markers`/`add_e_reset`：Orca gcode 已通过 `before_layer_change_gcode` 包含 SET_PRINT_STATS_INFO 和 G92 E0，但操作不检查是否已存在就重复插入
-**解决方案**（v5.28.0）：
-1. `replace_speed`：自动补全 F 前缀（`original_speed.startsWith('F') ? original_speed : 'F' + original_speed`）；添加负向前瞻 `(?!\\d)` 避免部分匹配；空值检查
-2. `modify_temperature`：改用 `\bS\d+\b` 匹配任意位置的 S 参数（兼容 `M104 T0 S140` 和 `M104 S228`）；层计数改用 `/^;LAYER:\d+/` 正则；新增 `new_bed_temp` 支持热床温度替换
-3. `add_layer_markers`：插入前检查下一行是否已包含 `SET_PRINT_STATS_INFO`，已存在则跳过
-4. `add_e_reset`：统计已有 G92 E0 的层数占比，≥80% 则跳过整个操作
+**Symptom**: G-code optimization claims to have executed `replace_speed` (F30000→F25000) and `modify_temperature` (unified to 210°C/60°C), but in the actual gcode the F30000 occurrences are completely unchanged and the temperature values (178°C, 138°C, 228°C, 80°C) are kept as-is. Only 1 of the 5 optimization operations (add_retract) actually took effect
+**Root Cause**:
+1. `replace_speed`: the AI-returned `original_speed` may lack the `F` prefix (e.g. `"30000"` instead of `"F30000"`); building the regex directly with `new RegExp(original_speed)` can't match `F30000`
+2. `modify_temperature`: the regex `/M104 S(\d+)/` only matches the `M104 S228` format, but the parameter order in Orca gcode isn't fixed (e.g. `M104 T0 S140`, `M109 T0 S138`), so the regex can't match; layer counting uses `lines[i].includes('Layer')` to match the `Layer` keyword, but Orca layer markers use the `;LAYER:N` format, with mismatched case
+3. `add_layer_markers`/`add_e_reset`: Orca gcode already includes SET_PRINT_STATS_INFO and G92 E0 via `before_layer_change_gcode`, but the operations don't check for existing content and insert duplicates
+**Solution** (v5.28.0):
+1. `replace_speed`: auto-complete the F prefix (`original_speed.startsWith('F') ? original_speed : 'F' + original_speed`); add a negative lookahead `(?!\\d)` to avoid partial matches; empty-value check
+2. `modify_temperature`: use `\bS\d+\b` to match the S parameter in any position (compatible with both `M104 T0 S140` and `M104 S228`); layer counting uses the `/^;LAYER:\d+/` regex; add `new_bed_temp` support for bed temperature replacement
+3. `add_layer_markers`: check whether the next line already contains `SET_PRINT_STATS_INFO` before inserting; skip if present
+4. `add_e_reset`: count the proportion of layers that already have G92 E0; skip the entire operation if ≥80%
 
 ---
 
 #113 ✅
-**现象**：G-code 优化失败，报错 `log is not defined`。AI Lab 前端显示"优化失败: log is not defined"
-**根因**：slice_agent.js 中 `optimizeGcode` 函数的 `add_layer_markers`/`add_e_reset` 操作调用了 `log("INFO", ...)` 和 `log("WARN", ...)`，但 slice_agent.js 中没有定义 `log` 函数。`log` 只在 server.js 中定义，slice_agent.js 作为独立模块无法访问
-**解决方案**：在 slice_agent.js 中新增 `log()` 函数和 `setLogFn(fn)` 注入机制（v5.28.1）：
-1. 默认使用 `console.log/warn/error` 输出日志
-2. server.js 启动时调用 `sliceAgent.setLogFn(log)` 注入统一日志函数
-3. 导出 `setLogFn` 供 server.js 调用
+**Symptom**: G-code optimization fails with `log is not defined`. The AI Lab frontend shows "Optimization failed: log is not defined"
+**Root Cause**: In slice_agent.js, the `add_layer_markers`/`add_e_reset` operations of the `optimizeGcode` function call `log("INFO", ...)` and `log("WARN", ...)`, but slice_agent.js doesn't define a `log` function. `log` is only defined in server.js; slice_agent.js, as a standalone module, can't access it
+**Solution**: Add a `log()` function and a `setLogFn(fn)` injection mechanism in slice_agent.js (v5.28.1):
+1. Default to `console.log/warn/error` for logging output
+2. server.js calls `sliceAgent.setLogFn(log)` at startup to inject the unified logging function
+3. Export `setLogFn` for server.js to call
 
 ---
 
 #114 ✅
-**现象**：打印机 gcode 下载失败，API 返回 `{"ok":false,"error":"resp.body.getReader is not a function"}`
-**根因**：v5.28.1 中 `fetch_printer_gcode` 使用了 `resp.body.getReader()` 流式读取下载进度，但 Node.js 内置 `fetch` 的 `resp.body` 是 Node.js Web Stream，不支持浏览器风格的 `getReader()` 方法。在 Node.js 18/20 中 `getReader()` 不可用
-**解决方案**（v5.28.2）：改用 `resp.arrayBuffer()` 一次性下载整个文件，下载完成后更新 `fetchProgress` 状态。虽然无法实时追踪下载进度（进度条只会在下载完成时从 0% 跳到 100%），但兼容所有 Node.js 版本。进度条仍保留，用于显示"下载中..."状态
+**Symptom**: Printer gcode download fails; the API returns `{"ok":false,"error":"resp.body.getReader is not a function"}`
+**Root Cause**: In v5.28.1, `fetch_printer_gcode` used `resp.body.getReader()` for streamed download progress, but Node.js's built-in `fetch` `resp.body` is a Node.js Web Stream that doesn't support the browser-style `getReader()` method. `getReader()` isn't available in Node.js 18/20
+**Solution** (v5.28.2): Use `resp.arrayBuffer()` to download the entire file at once, updating the `fetchProgress` state after the download completes. Although the download progress can't be tracked in real time (the progress bar only jumps from 0% to 100% when the download finishes), it's compatible with all Node.js versions. The progress bar remains to show the "Downloading..." state
 
 ---
 
 #115 ✅
-**现象**：G-code 优化 `replace_speed` 操作始终未生效。Dragon_Textured_PLA 优化中 AI 计划将 F30000 替换为 F27000，但 gcode 中 F30000 出现 12258 次全部未变。6 项操作中仅 1 项（add_retract）实际生效
-**根因**：AI 返回的速度值使用 mm/s 单位（如 `"500"` 或 `"450"`），代码自动补全 F 前缀后变成 `F500`/`F450`，而 gcode 中实际速度是 `F30000`（mm/min 单位，= 500 mm/s × 60）。正则 `F500` 无法匹配 `F30000`。G-code 的 F 参数始终是 mm/min 单位，但 AI（特别是通用 LLM）倾向于使用 mm/s 这个更直观的单位
-**解决方案**（v5.28.3）：
-1. `replace_speed` 中添加 mm/s → mm/min 自动转换：如果 F 值 < 1000（典型打印速度 16-500 mm/s 对应 960-30000 mm/min，< 1000 几乎不可能是 mm/min），视为 mm/s 并乘以 60
-2. 改善 AI prompt：在 `optimize_gcode.md` 和 `optimizeGcode` 的 `taskInstructions` 中明确标注"G-code 速度单位为 mm/min（不是 mm/s）"，给出换算示例（F30000 = 500 mm/s）
-3. 添加匹配结果日志：成功时记录匹配次数，失败时记录 WARN
+**Symptom**: The G-code optimization `replace_speed` operation never takes effect. In the Dragon_Textured_PLA optimization, the AI planned to replace F30000 with F27000, but all 12258 occurrences of F30000 in the gcode are unchanged. Only 1 of 6 operations (add_retract) actually took effect
+**Root Cause**: The AI returns speed values in mm/s units (e.g. `"500"` or `"450"`); after the code auto-completes the F prefix they become `F500`/`F450`, while the actual speed in the gcode is `F30000` (mm/min units, = 500 mm/s × 60). The regex `F500` can't match `F30000`. The F parameter in G-code is always in mm/min, but AI (especially general-purpose LLMs) tends to use the more intuitive mm/s unit
+**Solution** (v5.28.3):
+1. Add mm/s → mm/min auto-conversion in `replace_speed`: if the F value < 1000 (typical print speeds of 16-500 mm/s correspond to 960-30000 mm/min; < 1000 can hardly be mm/min), treat it as mm/s and multiply by 60
+2. Improve the AI prompt: explicitly note in `optimize_gcode.md` and the `taskInstructions` of `optimizeGcode` that "G-code speed unit is mm/min (not mm/s)", with conversion examples (F30000 = 500 mm/s)
+3. Add match result logging: log the match count on success, log a WARN on failure
 
 ---
 
 #116 ✅
-**现象**：G-code 转换格式检测错误——OrcaSlicer 生成的 gcode 被标记为 `[Bambu]` 格式，转换时报"Already OrcaSlicer format (contains PRINT_START)"
-**根因**：格式检测使用 BambuStudio 专有命令标记（`MOVE_TO_DISCARD_FILAMENT_POSITION`、`ROUGHLY_CLEAN_NOZZLE`、`SM_PRINT_EXTRUDER_PREHEAT` 等），但 OrcaSlicer U1 gcode 也包含这些命令（因为 U1 的 Start G-code 模板中定义了它们）。对比两个 gcode 发现真正的区分标志是层标记格式：BambuStudio 用 `; FEATURE:`（13193 处），OrcaSlicer 用 `;TYPE:`（9958 处），两者互斥
-**解决方案**（v5.29.1）：格式检测改用 `; FEATURE:` vs `;TYPE:` 判断——BambuStudio gcode 只含 `; FEATURE:` 不含 `;TYPE:`，OrcaSlicer gcode 只含 `;TYPE:` 不含 `; FEATURE:`。这是最可靠的区分方法
+**Symptom**: G-code conversion format detection is wrong — OrcaSlicer-generated gcode is marked as `[Bambu]` format, and conversion reports "Already OrcaSlicer format (contains PRINT_START)"
+**Root Cause**: Format detection uses BambuStudio-proprietary command markers (`MOVE_TO_DISCARD_FILAMENT_POSITION`, `ROUGHLY_CLEAN_NOZZLE`, `SM_PRINT_EXTRUDER_PREHEAT`, etc.), but OrcaSlicer U1 gcode also contains these commands (because they're defined in the U1 Start G-code template). Comparing the two gcodes reveals the true distinguishing marker is the layer marker format: BambuStudio uses `; FEATURE:` (13193 occurrences), OrcaSlicer uses `;TYPE:` (9958 occurrences); the two are mutually exclusive
+**Solution** (v5.29.1): Format detection uses `; FEATURE:` vs `;TYPE:` — BambuStudio gcode only contains `; FEATURE:` and no `;TYPE:`; OrcaSlicer gcode only contains `;TYPE:` and no `; FEATURE:`. This is the most reliable distinguishing method
 
 ---
 
 #118 ✅
-**现象**：LMStudio 模型从 `google/gemma-4-e2b` 升级为 `google/gemma-4-e4b` 后，AI Lab 提示无法连接
-**根因**：`slice_agent.js:34` 硬编码 `defaultModel: "google/gemma-4-e2b"`，`aiConfig.model` 为空时 fallback 到此默认值。用户升级模型后 LMStudio 不再加载旧模型，请求的模型名不匹配导致 404。`testAiConnection` 虽然会自动发现可用模型列表（第 1325-1336 行），但只更新了 `provider.availableModels` 和 `provider.defaultModel`，没有更新 `aiConfig.model`
-**解决方案**（v5.31.3）：`testAiConnection` 发现模型后，若当前 `aiConfig.model` 不在可用列表中，自动切换到第一个可用模型并返回 `currentModel` 字段；前端测试连接成功后，若后端返回了 `currentModel` 且与输入框不同，自动更新输入框并提示"模型已自动更新"
+**Symptom**: After upgrading the LMStudio model from `google/gemma-4-e2b` to `google/gemma-4-e4b`, AI Lab reports it can't connect
+**Root Cause**: `slice_agent.js:34` hardcodes `defaultModel: "google/gemma-4-e2b"`; when `aiConfig.model` is empty it falls back to this default. After the user upgrades the model, LMStudio no longer loads the old model, and the requested model name doesn't match, causing a 404. `testAiConnection` does auto-discover the available model list (lines 1325-1336), but only updates `provider.availableModels` and `provider.defaultModel`, not `aiConfig.model`
+**Solution** (v5.31.3): After `testAiConnection` discovers models, if the current `aiConfig.model` isn't in the available list, auto-switch to the first available model and return a `currentModel` field; after the frontend test connection succeeds, if the backend returned a `currentModel` different from the input box, auto-update the input box and show "Model auto-updated"
 
 ---
 
 #119 ✅
-**现象**：使用本地模型（LMStudio）时，已保存配置且测试连接成功，但点击 G-code 优化或打印问答仍提示"请先配置 LLM 连接：点击 AI Lab 设置图标，填写 API Key 后保存。"
-**根因**：ailab.js 第 436 行和第 744 行的 LLM 配置检查 `!aiCfg._hasKey && !aiCfg.apiKey` 对所有 provider 生效。但本地模型不需要 API Key，`hasKey`（来自 `!!aiConfig.apiKey`）永远为 `false`，`aiCfg.apiKey` 前端也没有值，导致已配置的本地模型被误拦截
-**解决方案**（v5.31.4）：检查时先判断当前 provider 是否为本地模型（`aiProviders[aiCfg.provider].isLocal`），本地 provider 跳过 API Key 检查
+**Symptom**: When using a local model (LMStudio) with saved config and a successful test connection, clicking G-code optimization or print Q&A still prompts "Please configure the LLM connection first: click the AI Lab settings icon, fill in the API Key and save."
+**Root Cause**: The LLM config checks at ailab.js lines 436 and 744, `!aiCfg._hasKey && !aiCfg.apiKey`, apply to all providers. But local models don't need an API Key; `hasKey` (from `!!aiConfig.apiKey`) is always `false`, and the frontend `aiCfg.apiKey` has no value either, so a configured local model gets wrongly blocked
+**Solution** (v5.31.4): In the check, first determine whether the current provider is a local model (`aiProviders[aiCfg.provider].isLocal`); local providers skip the API Key check
 
 ---
 
 #117 ✅
-**现象**：安装后 Bridge 无法自启动，`start-hidden.vbs` 报错 `800A03EA`（VBScript 语法错误）
-**根因**：install.ps1/reinstall.ps1 生成 VBS 时，PowerShell here-string 展开 `$nodePath` 变量到 `WshShell.Run` 参数中。当 Node.js 安装在 `C:\Program Files (x86)\nodejs\` 时，展开后的 VBS 代码为 `WshShell.Run """C:\Program Files (x86)\nodejs\node.exe"" ..."`，VBScript 把 `(x86)` 中的括号解析为函数调用语法，导致 800A03EA 语法错误
-**解决方案**（v5.31.2）：VBS 中先用变量赋值路径再拼接，避免括号直接出现在 `Run` 参数中：`nodePath = "C:\Program Files (x86)\nodejs\node.exe"` → `WshShell.Run """" & nodePath & """ ..."`
+**Symptom**: After installation, the Bridge can't auto-start; `start-hidden.vbs` errors with `800A03EA` (VBScript syntax error)
+**Root Cause**: When install.ps1/reinstall.ps1 generates the VBS, the PowerShell here-string expands the `$nodePath` variable into the `WshShell.Run` arguments. When Node.js is installed at `C:\Program Files (x86)\nodejs\`, the expanded VBS code is `WshShell.Run """C:\Program Files (x86)\nodejs\node.exe"" ..."`; VBScript parses the parentheses in `(x86)` as function-call syntax, causing the 800A03EA syntax error
+**Solution** (v5.31.2): In the VBS, assign the path to a variable first, then concatenate, avoiding parentheses appearing directly in the `Run` arguments: `nodePath = "C:\Program Files (x86)\nodejs\node.exe"` → `WshShell.Run """" & nodePath & """ ..."`
 
 ---
 
 #120
-**现象**：Node.js v26.4.0 安装后，`install.bat`/`reinstall.bat` 中 npm install 失败，日志显示 `SyntaxError: 意外的字符串`，Bridge 无法启动
-**根因**：install.ps1 第 352-354 行用 `Get-Command npm` 获取 npm 命令。Node.js v26 的安装包中新增了 `npm.ps1`，PowerShell 的 `Get-Command` 按优先级返回了 `npm.ps1`，而不是 `npm.cmd`。实际执行变成了 `node.exe "C:\Program Files\nodejs\npm.ps1" install --production`，Node.js 把 PowerShell 脚本当 JavaScript 解析，第一行 `Set-StrictMode -Version 'Latest'` 直接报错
-**解决方案**（v5.32.1）：去掉 `Get-Command` 间接层，从已知的 `$nodePath` 直接推导 `npm.cmd` 路径：`$npmCmd = Join-Path (Split-Path $nodePath) 'npm.cmd'`。`node.exe` 和 `npm.cmd` 永远在同一个目录，可靠兼容所有 Node.js 版本
+**Symptom**: After installing Node.js v26.4.0, npm install fails in `install.bat`/`reinstall.bat`; the log shows `SyntaxError: Unexpected string` (shown localized on Chinese Windows), and the Bridge can't start
+**Root Cause**: install.ps1 lines 352-354 uses `Get-Command npm` to get the npm command. Node.js v26's installer added `npm.ps1`; PowerShell's `Get-Command` returns `npm.ps1` by priority instead of `npm.cmd`. The actual execution becomes `node.exe "C:\Program Files\nodejs\npm.ps1" install --production`; Node.js parses the PowerShell script as JavaScript, and the first line `Set-StrictMode -Version 'Latest'` fails immediately
+**Solution** (v5.32.1): Remove the `Get-Command` indirection; derive the `npm.cmd` path directly from the known `$nodePath`: `$npmCmd = Join-Path (Split-Path $nodePath) 'npm.cmd'`. `node.exe` and `npm.cmd` are always in the same directory, reliably compatible with all Node.js versions
 
 ---
 
 #121 ✅
-**现象**：Linux 上点击 BambuStudio 打印按钮，Bridge 弹原生对话框时崩溃，日志显示 `ReferenceError: execFileSync is not defined`
-**根因**：dialog.js:1 只导入了 `execFile`：`const { execFile } = require("child_process")`，但 showLinuxDialog（L275）用 `execFileSync("which", ["zenity"], ...)` 检测 zenity 是否安装。同步函数从未被导入，运行时直接抛 ReferenceError
-**解决方案**（v5.34.0）：dialog.js:1 改为 `const { execFile, execFileSync } = require("child_process")`
+**Symptom**: On Linux, clicking the BambuStudio print button crashes when the Bridge pops the native dialog; the log shows `ReferenceError: execFileSync is not defined`
+**Root Cause**: dialog.js:1 only imports `execFile`: `const { execFile } = require("child_process")`, but showLinuxDialog (L275) uses `execFileSync("which", ["zenity"], ...)` to detect whether zenity is installed. The synchronous function was never imported, throwing ReferenceError at runtime
+**Solution** (v5.34.0): Change dialog.js:1 to `const { execFile, execFileSync } = require("child_process")`
 
 ---
 
 #122 ✅
-**现象**：所有 JSONP 端点（35 处 `req.query.cb || "callback"`）允许任意字符串作为回调函数名，攻击者可构造 `?cb=alert(document.cookie)//` 注入 JS，通过 `<script>` 标签执行任意代码（XSS）
-**根因**：server.js 35 处 JSONP 端点直接把 `req.query.cb` 拼入响应 `${cb}(...)`，无任何校验。虽然 BambuStudio WebView 是本地工具，但 cb 注入可被恶意网页利用（如钓鱼链接指向 bridge）
-**解决方案**（v5.34.0）：server.js:187-194 加全局中间件 `sanitizeCb`，对 `req.query.cb` 用正则 `/^[A-Za-z_$][\w$]*$/` 校验，非合法 JS 标识符的重置为 `callback`。一处中间件覆盖所有 35 个端点
+**Symptom**: All JSONP endpoints (35 places of `req.query.cb || "callback"`) allow arbitrary strings as callback function names; an attacker can craft `?cb=alert(document.cookie)//` to inject JS and execute arbitrary code via `<script>` tags (XSS)
+**Root Cause**: 35 JSONP endpoints in server.js concatenate `req.query.cb` directly into the response `${cb}(...)` with no validation. Although the BambuStudio WebView is a local tool, cb injection can be exploited by malicious web pages (e.g. phishing links pointing to the bridge)
+**Solution** (v5.34.0): Add a global middleware `sanitizeCb` at server.js:187-194, validating `req.query.cb` with the regex `/^[A-Za-z_$][\w$]*$/`; reset to `callback` if not a valid JS identifier. One middleware covers all 35 endpoints
 
 ---
 
 #123 ✅
-**现象**：`/api/bridge/open_external.js?url=...` 端点用 `exec(\`start "" "${url}"\`)` 拼接命令，URL 中含 `&` `|` `;` 等 shell 元字符时可执行任意命令（RCE）。例如 `url=https://evil.com&calc.exe` 会启动计算器
-**根因**：server.js 三个端点（open_external L550、open_folder L574、open_gcode_folder L1481）都用 `exec(cmd)` 拼接 shell 命令，url/dir 直接插入命令字符串。open_external 虽有 `^https?://` 校验但仍允许 `&` 等 query 字符
-**解决方案**（v5.34.0）：新增 `openPathExternally(target)` helper（server.js:544-577），用 `spawn` + 参数数组调用 `explorer`/`open`/`xdg-open`，参数不经 shell 解析。三个端点改用此 helper，删除所有内联 `require("child_process").exec`
+**Symptom**: The `/api/bridge/open_external.js?url=...` endpoint uses `exec(\`start "" "${url}"\`)` to concatenate the command; if the URL contains shell metacharacters like `&` `|` `;`, arbitrary commands can be executed (RCE). For example `url=https://evil.com&calc.exe` launches the calculator
+**Root Cause**: Three server.js endpoints (open_external L550, open_folder L574, open_gcode_folder L1481) all use `exec(cmd)` to concatenate shell commands, inserting url/dir directly into the command string. open_external has an `^https?://` check but still allows query characters like `&`
+**Solution** (v5.34.0): Add the `openPathExternally(target)` helper (server.js:544-577), calling `explorer`/`open`/`xdg-open` via `spawn` + an argument array so arguments don't pass through shell parsing. The three endpoints use this helper; delete all inline `require("child_process").exec`
 
 ---
 
 #124 ✅
-**现象**：每次通过 BambuStudio 上传 gcode 打印后，`%TEMP%` 目录残留 `formidable_xxxxx` 临时文件，长期使用累积数百个文件
-**根因**：server.js handleUploadWithConfirm 的 finally 块引用 `req.files?.file`，但 formidable 解析的 files 是局部变量 `const [fields, files] = ...`，从未写入 `req.files`。`req.files` 永远是 undefined，清理代码永不执行
-**解决方案**（v5.34.0）：try 之前声明 `let uploadedFiles = null`，formidable 解析后 `uploadedFiles = files`。finally 块遍历 `uploadedFiles` 所有字段（file/gcode/等）清理临时文件
+**Symptom**: After every gcode upload-and-print through BambuStudio, `%TEMP%` retains `formidable_xxxxx` temp files; long-term use accumulates hundreds of files
+**Root Cause**: The finally block of server.js handleUploadWithConfirm references `req.files?.file`, but the files parsed by formidable are local variables `const [fields, files] = ...` and are never written to `req.files`. `req.files` is always undefined, so the cleanup code never runs
+**Solution** (v5.34.0): Declare `let uploadedFiles = null` before try; after formidable parses, set `uploadedFiles = files`. The finally block iterates all fields of `uploadedFiles` (file/gcode/etc.) to clean up temp files
 
 ---
 
 #125 ✅
-**现象**：AI Lab G-code 文件列表加载缓慢，大文件（>50MB）加载时内存占用飙升
-**根因**：slice_agent.js listGcodeFiles L1466 用 `fs.readFileSync(filePath, "utf-8", { start: 0, end: 32768 })` 只想读前 32KB 做格式检测，但 `readFileSync` 不支持 `start/end` 选项（这是 `createReadStream` 的选项），整个文件被读入内存
-**解决方案**（v5.34.0）：改用 `fs.openSync` + `fs.readSync(fd, buf, 0, 32768, 0)` 只读前 32KB，finally 块 `fs.closeSync(fd)`
+**Symptom**: The AI Lab G-code file list loads slowly; loading large files (>50MB) causes memory usage to spike
+**Root Cause**: slice_agent.js listGcodeFiles L1466 uses `fs.readFileSync(filePath, "utf-8", { start: 0, end: 32768 })` intending to read only the first 32KB for format detection, but `readFileSync` doesn't support the `start/end` options (those are `createReadStream` options); the entire file gets read into memory
+**Solution** (v5.34.0): Use `fs.openSync` + `fs.readSync(fd, buf, 0, 32768, 0)` to read only the first 32KB; close with `fs.closeSync(fd)` in the finally block
 
 ---
 
 #126 ✅
-**现象**：AI 优化返回 `add_retract` 补丁后，回抽未生效；即使指定 `min_travel_length: 5.0`，所有 travel 都被加回抽；OrcaSlicer gcode（用 G1 travel）完全不匹配
-**根因**：slice_agent.js add_retract L1568-1586 三处 bug：1) 回抽行 `G1 E-...` 插在 travel 行**之后**（应在之前，否则拉丝已发生）；2) `min_travel_length` 被解构但从未使用，所有 travel 都加回抽；3) 正则 `/G0\s+X.../` 只匹配 G0，OrcaSlicer 用 G1 travel 不匹配
-**解决方案**（v5.34.0）：重写 add_retract：1) 回抽插在 travel 之前；2) 跟踪 curX/curY 计算实际 travel 距离，用 `min_travel_length`（默认 5.0）过滤短距离 travel；3) 正则改为 `/G[01]\s+X.../` 同时匹配 G0/G1
+**Symptom**: After the AI optimization returns an `add_retract` patch, retraction doesn't take effect; even with `min_travel_length: 5.0` specified, retraction is added to all travel moves; OrcaSlicer gcode (which uses G1 travel) doesn't match at all
+**Root Cause**: Three bugs in slice_agent.js add_retract L1568-1586: 1) the retraction line `G1 E-...` is inserted **after** the travel line (should be before, otherwise stringing has already happened); 2) `min_travel_length` is destructured but never used — retraction is added to all travel moves; 3) the regex `/G0\s+X.../` only matches G0, but OrcaSlicer uses G1 travel which doesn't match
+**Solution** (v5.34.0): Rewrite add_retract: 1) insert retraction before the travel; 2) track curX/curY to compute actual travel distance, using `min_travel_length` (default 5.0) to filter short travel moves; 3) change the regex to `/G[01]\s+X.../` to match both G0 and G1
 
 ---
 
 #127 ✅
-**现象**：AI 诊断 G-code 时 `stats.retracts` 数值虚高，简单模型也报告"回抽次数过多"
-**根因**：slice_agent.js extractGcodeStats L1122-1130 检测回抽逻辑 `if (e < lastE) stats.retracts++`。但每层插入的 `G92 E0`（重置 E 起点）会使 e=0 < lastE（如 100），被误计为回抽。每层一个 G92 E0 就误计一个回抽，N 层模型虚增 N 次回抽
-**解决方案**（v5.34.0）：在 E 检测前加 `G92 E<value>` 检测分支，匹配到 G92 E 时只更新 `lastE` 不计 retract/extrusion。正则 `/^G92\s+.*?\bE(-?[\d.]+)/i` 兼容 `G92 E0` 和 `G92 X0 Y0 E0`
+**Symptom**: When the AI diagnoses G-code, `stats.retracts` is inflated; even simple models report "too many retractions"
+**Root Cause**: slice_agent.js extractGcodeStats L1122-1130 detects retraction with `if (e < lastE) stats.retracts++`. But the per-layer `G92 E0` (resetting the E origin) makes e=0 < lastE (e.g. 100), miscounted as a retraction. One G92 E0 per layer miscounts one retraction; an N-layer model is inflated by N retractions
+**Solution** (v5.34.0): Add a `G92 E<value>` detection branch before the E check; when G92 E is matched, only update `lastE` without counting retract/extrusion. The regex `/^G92\s+.*?\bE(-?[\d.]+)/i` is compatible with both `G92 E0` and `G92 X0 Y0 E0`
 
 ---
 
 #128 ✅
-**现象**：AI 打印助手流式问答使用后，`qaStreams` Map 持续增长，长时间运行 Bridge 内存占用递增
-**根因**：slice_agent.js printQAStream 后台 IIFE 完成后设置 `streamState.done=true`，但仅依赖 `cleanupQAStream(streamId)` 主动调用清理。客户端关闭浏览器或网络中断后不再轮询，streamState 永远留在 Map 中
-**解决方案**（v5.34.0）：IIFE 加 finally 块，`setTimeout(() => qaStreams.delete(streamId), 30000)` 兜底清理，给客户端 30 秒窗口拉取最终状态后自动驱逐
+**Symptom**: After using the AI print assistant's streaming Q&A, the `qaStreams` Map keeps growing; long-running Bridge memory usage increases
+**Root Cause**: The background IIFE of slice_agent.js printQAStream sets `streamState.done=true` on completion, but only relies on active `cleanupQAStream(streamId)` calls for cleanup. When the client closes the browser or the network disconnects, polling stops and streamState stays in the Map forever
+**Solution** (v5.34.0): Add a finally block to the IIFE with `setTimeout(() => qaStreams.delete(streamId), 30000)` as a fallback cleanup, giving the client a 30-second window to pull the final state before auto-eviction
 
 ---
 
 #129 ✅
-**现象**：WebUI 长时间运行后 `<head>` 累积大量 `<script>` 标签，DOM 节点数持续增长
-**根因**：webui.html loadJS L585 每次 JSONP 调用 `document.head.appendChild(s)` 添加新 script 标签，但从不 remove。每次状态轮询、每次 bridgeGET 都会添加一个死 script 标签
-**解决方案**（v5.34.0）：loadJS 提取 `cleanup` 函数，在 JSONP 回调（`window[cbName]`）和 `s.onerror` 中同时 `delete window[cbName]` 和 `s.parentNode.removeChild(s)`
+**Symptom**: After the WebUI runs for a long time, `<head>` accumulates many `<script>` tags and the DOM node count keeps growing
+**Root Cause**: webui.html loadJS L585 appends a new script tag with `document.head.appendChild(s)` on every JSONP call, but never removes it. Every status poll and every bridgeGET adds a dead script tag
+**Solution** (v5.34.0): loadJS extracts a `cleanup` function that deletes `window[cbName]` and calls `s.parentNode.removeChild(s)` in both the JSONP callback (`window[cbName]`) and `s.onerror`
 
 ---
 
 #130 ✅
-**现象**：Bridge WebSocket 偶发异常时 WebUI 状态机卡死，温度/进度不再更新，需刷新页面
-**根因**：webui.html ws.onmessage L1177 直接 `var m=JSON.parse(e.data)` 无 try/catch。若服务端推送非 JSON 数据或结构异常（如 Klipper 推送 notify_status_update 缺 params），JSON.parse 抛异常后 onmessage 后续代码不执行，状态机失同步
-**解决方案**（v5.34.0）：ws.onmessage 整体包裹 try/catch，异常时 `console.error('[Bridge] WS message parse error:', err)` 不抛出，状态机继续运行
+**Symptom**: When the Bridge WebSocket intermittently errors, the WebUI state machine freezes; temperature/progress stop updating and the page needs a refresh
+**Root Cause**: webui.html ws.onmessage L1177 directly does `var m=JSON.parse(e.data)` without try/catch. If the server pushes non-JSON data or structurally abnormal data (e.g. Klipper's notify_status_update missing params), JSON.parse throws and the code after onmessage doesn't execute, desynchronizing the state machine
+**Solution** (v5.34.0): Wrap all of ws.onmessage in try/catch; on error, `console.error('[Bridge] WS message parse error:', err)` without rethrowing, so the state machine keeps running
 
 ---
 
 #131 ✅
-**现象**：运行 `reinstall.bat` 重装 Bridge 时，[4/10] 复制 bridge 目录报错 `拒绝访问`，文件被 node.exe 锁定
-**根因**：reinstall.ps1 [2/10] 只停了 bridge 进程，没停 watchdog 计划任务。watchdog 每 2 分钟检测 bridge 是否存活，reinstall 中途（bridge 已停但未完成复制）watchdog 触发，拉起新 bridge 进程锁定文件，导致后续复制失败
-**解决方案**（v5.34.0）：reinstall.ps1 [2/10] 开头先 `Stop-ScheduledTask` + `Unregister-ScheduledTask` 停 watchdog；[10/10] 启动 bridge 后重新 `Register-ScheduledTask` 恢复 watchdog
+**Symptom**: When running `reinstall.bat` to reinstall the Bridge, step [4/10] copying the bridge directory errors with `Access denied`; the file is locked by node.exe
+**Root Cause**: reinstall.ps1 [2/10] only stops the bridge process, not the watchdog scheduled task. The watchdog checks every 2 minutes whether the bridge is alive; mid-reinstall (bridge stopped but copy not finished) the watchdog triggers, starting a new bridge process that locks the files, causing subsequent copies to fail
+**Solution** (v5.34.0): At the start of reinstall.ps1 [2/10], first `Stop-ScheduledTask` + `Unregister-ScheduledTask` to stop the watchdog; after [10/10] starts the bridge, re-`Register-ScheduledTask` to restore the watchdog
 
 ---
 
 #132 ✅
-**现象**：slice_agent.js 文件 3066 行，但其中约 1448 行（47.2%）是死代码，维护成本高且影响代码可读性
-**根因**：v5.25.0 移除 AI 切片模式后，整个 AI 切片流水线函数链（analyzeModel→sliceModel→suggestParameters→generateGcodeFromAnalysis→advancedSlice 等）变为死代码，但函数本身未被清理。非流式 printQA 被流式版本取代后也成死代码。saveStlFile/listStlFiles 是别名从未被调用
-**解决方案**（v5.35.0）：删除 22 个死函数/常量（updateMemory/analyzeModel/sliceModel/parseSliceOutput/computeSliceAnalysis/suggestParameters/generateGcodeFromAnalysis/aiComputeOverrides/validateGcode/reviewGcode/generateRecommendationReason/saveModelFile/saveStlFile/getStlInfo/listModelFiles/listStlFiles/regenerateFromRawPath/advancedSlice/printQA/SLICE_FILAMENT_RULES/sliceJobs/createJobId）。同步清理 buildSystemPrompt 死任务类型分支和 module.exports。最终 1618 行
+**Symptom**: slice_agent.js is 3066 lines, of which about 1448 lines (47.2%) are dead code — high maintenance cost and hurts code readability
+**Root Cause**: After v5.25.0 removed the AI slicing mode, the entire AI slicing pipeline function chain (analyzeModel→sliceModel→suggestParameters→generateGcodeFromAnalysis→advancedSlice, etc.) became dead code, but the functions themselves weren't cleaned up. Non-streaming printQA, replaced by the streaming version, also became dead code. saveStlFile/listStlFiles are aliases never called
+**Solution** (v5.35.0): Delete 22 dead functions/constants (updateMemory/analyzeModel/sliceModel/parseSliceOutput/computeSliceAnalysis/suggestParameters/generateGcodeFromAnalysis/aiComputeOverrides/validateGcode/reviewGcode/generateRecommendationReason/saveModelFile/saveStlFile/getStlInfo/listModelFiles/listStlFiles/regenerateFromRawPath/advancedSlice/printQA/SLICE_FILAMENT_RULES/sliceJobs/createJobId). Also clean up the dead task type branches in buildSystemPrompt and module.exports. Final result: 1618 lines
 
 ---
 
 #133 ✅
-**现象**：server.js 有 10 个死端点，前端 ailab.js/gcvt.js/webui.html 均不调用，占用代码空间且增加攻击面
-**根因**：v5.25.0 移除 AI 切片模式后，8 个 AI 流水线端点（upload_model/analyze/suggest_params/ai_slice/review_gcode/patch_gcode/print_qa/advanced_slice）无前端入口。bridge/status 和 bridge/disconnect 无 .js 版本，bridgeGET/bridgePOST 机制无法触达
-**解决方案**（v5.35.0）：删除全部 10 个死端点。保留 patchGcode 函数（被 optimizeGcode 调用）和 extractGcodeStats 函数（被 optimizeGcode 调用）
+**Symptom**: server.js has 10 dead endpoints that the frontend ailab.js/gcvt.js/webui.html never call — taking up code space and increasing the attack surface
+**Root Cause**: After v5.25.0 removed the AI slicing mode, 8 AI pipeline endpoints (upload_model/analyze/suggest_params/ai_slice/review_gcode/patch_gcode/print_qa/advanced_slice) have no frontend entry. bridge/status and bridge/disconnect have no .js versions, so the bridgeGET/bridgePOST mechanism can't reach them
+**Solution** (v5.35.0): Delete all 10 dead endpoints. Keep the patchGcode function (called by optimizeGcode) and the extractGcodeStats function (called by optimizeGcode)
 
 ---
 
 #134 ✅
-**现象**：webui.html 文件列表和打印模态框中，文件名和耗材类型直接拼接进 innerHTML 未转义。恶意文件名（如 `<script>alert(1)</script>.gcode`）或篡改的耗材类型可注入 HTML/JS
-**根因**：webui.html L861-865 文件列表 name/f.path、L945 打印模态框 name、L977 gType、L985 mFilTypes/mFilSub、L998 mT/mS 均直接字符串拼接进 innerHTML，无 HTML 转义
-**解决方案**（v5.35.0）：新增 `escHtml(s)` 辅助函数（转义 &<>"'）；6 处 innerHTML 拼接点均用 escHtml 包裹数据
+**Symptom**: In webui.html's file list and print modal, filenames and filament types are concatenated into innerHTML without escaping. Malicious filenames (e.g. `<script>alert(1)</script>.gcode`) or tampered filament types can inject HTML/JS
+**Root Cause**: webui.html L861-865 file list name/f.path, L945 print modal name, L977 gType, L985 mFilTypes/mFilSub, L998 mT/mS are all directly string-concatenated into innerHTML without HTML escaping
+**Solution** (v5.35.0): Add the `escHtml(s)` helper function (escaping &<>"'); wrap data with escHtml at all 6 innerHTML concatenation points
 
 ---
 
 #135 ✅
-**现象**：ailab.js 和 gcvt.js 多处 innerHTML 拼接未转义，可被注入恶意内容
-**根因**：1) ailab.js aiRenderInline/aiRenderChatMessage 代码块（```code```）在第一次 HTML 转义后又反向解码 `&lt;/&gt;` 还原为 `</>`，AI 返回 `<script>` 标签可直接执行；2) ailab.js L397 下载失败 errMsg 未转义；3) gcvt.js L147 加载失败错误信息、L199 温度/工具值未转义
-**解决方案**（v5.35.0）：1) 删除 aiRenderInline/aiRenderChatMessage 代码块反向解码（保持转义状态）；2) 新增 aiEscapeHtml/gcvtEsc 辅助函数；3) 所有错误信息和动态值用转义函数包裹
+**Symptom**: ailab.js and gcvt.js have multiple unescaped innerHTML concatenations that can be injected with malicious content
+**Root Cause**: 1) ailab.js aiRenderInline/aiRenderChatMessage code blocks (```code```) reverse-decode `&lt;/&gt;` back to `</>` after the first HTML escaping, so `<script>` tags returned by the AI can execute directly; 2) ailab.js L397 download failure errMsg isn't escaped; 3) gcvt.js L147 load failure error info, L199 temperature/tool values aren't escaped
+**Solution** (v5.35.0): 1) Remove the reverse-decode of code blocks in aiRenderInline/aiRenderChatMessage (keep them escaped); 2) add the aiEscapeHtml/gcvtEsc helper functions; 3) wrap all error messages and dynamic values with the escape functions
 
 ---
 
 #136 ✅
-**现象**：slice_agent.js 中 testAiConnection / optimizeGcode / printQAStream 三个函数有约 50 行重复的 AI 调用样板代码（provider 解析、headers 构造、/chat/completions POST、错误处理），且错误处理风格不一致——testAiConnection 用 `return {ok:false, error:e.message}`、printQAStream 用简化版 `e.message||String(e)` 丢失 cause 链（node-fetch 网络错误的真正原因在 `e.cause` 中），导致本地 LLM 连接失败时只显示 "request to ... failed, reason:" 无具体原因
-**根因**：v5.20.0 引入 AI Lab 时三个函数分别实现，未抽象公共调用层；extractErrorMessage 仅在 testAiConnection 中定义，其他函数各自简化处理
-**解决方案**（v5.36.0）：提取 `bridge-node/aiClient.js` 公共模块（150 行），导出 `AiClient` 类 + `AI_PROVIDERS` + `extractErrorMessage`。AiClient 封装 provider 解析/凭证校验/headers 构造/chat/models 请求，extractErrorMessage 统一为 `e.message || e.cause?.message || e.cause?.code || String(e)`。三函数改造：testAiConnection 45→15 行、optimizeGcode AI 调用段 40→6 行、printQAStream AI 调用段 25→3 行
+**Symptom**: In slice_agent.js, the three functions testAiConnection / optimizeGcode / printQAStream have about 50 lines of duplicated AI-call boilerplate (provider resolution, headers construction, /chat/completions POST, error handling), and the error handling styles are inconsistent — testAiConnection uses `return {ok:false, error:e.message}`, printQAStream uses a simplified `e.message||String(e)` that loses the cause chain (the real cause of node-fetch network errors is in `e.cause`), so local LLM connection failures only show "request to ... failed, reason:" without the specific cause
+**Root Cause**: When v5.20.0 introduced AI Lab, the three functions were implemented separately without abstracting a common call layer; extractErrorMessage is only defined in testAiConnection, and the other functions each simplify handling
+**Solution** (v5.36.0): Extract the `bridge-node/aiClient.js` common module (150 lines), exporting the `AiClient` class + `AI_PROVIDERS` + `extractErrorMessage`. AiClient encapsulates provider resolution/credential validation/headers construction/chat & models requests; extractErrorMessage unifies to `e.message || e.cause?.message || e.cause?.code || String(e)`. Refactored three functions: testAiConnection 45→15 lines, optimizeGcode AI-call section 40→6 lines, printQAStream AI-call section 25→3 lines
 
 ---
 
 #137 ✅
-**现象**：ailab.js optimize_gcode 调用前端拼接了 4 个多余 query 参数（provider/customBaseUrl/model/api_key），后端 server.js optimize_gcode 端点完全不读取这些参数（直接用全局 aiConfig），其中 api_key 通过 GET URL 明文传递有泄露风险（浏览器历史、服务器 access log、Referer header 均可能记录）
-**根因**：v5.20.0 初版 AI Lab 前端按"全配置透传"思路实现，未确认后端实际只读 gcode_name 一个参数；v5.27.0 改为服务端存储 aiConfig 后未清理前端多余参数
-**解决方案**（v5.36.0）：ailab.js L456-460 删除 4 行参数拼接，optimize_gcode 调用只传 `?gcode_name=`。aiConfig 已在服务端全局持有，无需前端透传
+**Symptom**: In ailab.js, the optimize_gcode call appends 4 redundant query parameters (provider/customBaseUrl/model/api_key); the backend server.js optimize_gcode endpoint doesn't read these at all (it uses the global aiConfig directly). Among them, api_key is passed in plaintext via the GET URL, creating a leak risk (browser history, server access logs, and Referer headers can all record it)
+**Root Cause**: The v5.20.0 first version of AI Lab implemented the frontend with a "pass through all config" approach without confirming that the backend only actually reads the one gcode_name parameter; after v5.27.0 switched to server-side storage of aiConfig, the redundant frontend parameters weren't cleaned up
+**Solution** (v5.36.0): Delete the 4 lines of parameter concatenation at ailab.js L456-460; the optimize_gcode call only passes `?gcode_name=`. aiConfig is held globally server-side; no frontend passthrough needed
 
 ---
 
 #138 ✅
-**现象**：AI 打印助手问答始终显示"AI 返回了空响应，请重试"，LMStudio 后台正常收到请求并返回流式响应但前端无内容。日志显示每次 qa_stream_start 后只 poll 1 次就停止（正常应每 200ms 持续轮询直到 done）
-**根因**：
-1. **后端流式读取失败**：`slice_agent.js printQAStream` 用 `resp.body.getReader()` 读取 node-fetch v2 的流式响应，但 node-fetch v2 的 `resp.body` 是 Node.js Readable stream（继承 `stream.Readable`），不是 Web ReadableStream，`getReader()` 方法不存在，调用时抛 `TypeError: resp.body.getReader is not a function`（与 traps.md #114 同类问题，v5.28.1 修了 gcode 下载场景但 printQAStream 漏修）。IIFE catch 捕获异常设置 `streamState.error` + `streamState.done=true`，导致第一次 poll（300ms 后）就收到 `done=true`
-2. **前端吞掉错误**：`ailab.js` done 分支只检查 `answerText` 是否为空，不检查 `pd.error`，即使后端返回了错误信息也显示"AI 返回了空响应"而非实际错误
-**解决方案**（v5.36.1）：
-1. **后端**：流式读取从 `resp.body.getReader()` + `while(true) reader.read()` 改为 `for await (const chunk of resp.body)` async iterator。Node.js Readable stream 从 v10 起支持 `Symbol.asyncIterator`，Web ReadableStream 从 ES2018 起支持，两者双兼容。IIFE catch 加 `log("ERROR", ...)` 便于排查
-2. **前端**：done 分支检查 `pd.error`，有错误时显示 `[错误: ...]` 而非"空响应"；`qa_stream_start` 调用删除多余的 provider/customBaseUrl/model query 参数（和 optimize_gcode 一致，后端不读取）
+**Symptom**: The AI print assistant Q&A always shows "AI returned an empty response, please retry"; LMStudio receives the request and returns a streaming response, but the frontend has no content. The log shows only 1 poll after each qa_stream_start (normally it should keep polling every 200ms until done)
+**Root Cause**:
+1. **Backend streaming read failure**: `slice_agent.js printQAStream` uses `resp.body.getReader()` to read node-fetch v2's streaming response, but node-fetch v2's `resp.body` is a Node.js Readable stream (inheriting `stream.Readable`), not a Web ReadableStream; the `getReader()` method doesn't exist, and calling it throws `TypeError: resp.body.getReader is not a function` (same class of problem as traps.md #114; v5.28.1 fixed the gcode download scenario but printQAStream was missed). The IIFE catch catches the exception, sets `streamState.error` + `streamState.done=true`, so the first poll (after 300ms) already receives `done=true`
+2. **Frontend swallows the error**: the ailab.js done branch only checks whether `answerText` is empty, not `pd.error`; even if the backend returned error info, it shows "AI returned an empty response" instead of the actual error
+**Solution** (v5.36.1):
+1. **Backend**: streaming read changed from `resp.body.getReader()` + `while(true) reader.read()` to the `for await (const chunk of resp.body)` async iterator. Node.js Readable streams support `Symbol.asyncIterator` since v10, Web ReadableStream since ES2018 — compatible with both. Add `log("ERROR", ...)` in the IIFE catch for easier troubleshooting
+2. **Frontend**: the done branch checks `pd.error`; when an error exists, show `[Error: ...]` instead of "empty response"; remove the redundant provider/customBaseUrl/model query parameters from the `qa_stream_start` call (same as optimize_gcode; the backend doesn't read them)
 
 ---
 
 #148 ✅
-**现象**：网友反馈 G-code 上传失败，BambuStudio 报 `HTTP 500: {"error":"Upload failed: The user aborted a request."}`
-**根因**：v5.37.2 代码审查修复 M2（traps.md #144）时，给上传操作加了 `fetchWithTimeout(..., 120000)`（120 秒固定超时）。大 G-code 文件（50-100MB）在慢 WiFi 下上传可能超过 120 秒，超时触发 `controller.abort()`，node-fetch 抛出 AbortError（message: "The user aborted a request"），catch 后返回 HTTP 500。同样问题影响 AI Lab 上传端点（L1151）和 G-code 下载端点（L1337，60s 超时）
-**解决方案**（v5.37.3）：上传和下载操作改回裸 `fetch`（无超时）。文件大小 × 网速不可控，固定超时不合理；Moonraker 离线时 TCP 会快速失败（RST/FIN），无需超时保护。列表操作（list_printer_gcode）保留 10s 超时（轻量操作）
+**Symptom**: A user reports G-code upload failure; BambuStudio reports `HTTP 500: {"error":"Upload failed: The user aborted a request."}`
+**Root Cause**: When v5.37.2 code review fix M2 (traps.md #144) added `fetchWithTimeout(..., 120000)` (fixed 120-second timeout) to the upload operation. Large G-code files (50-100MB) on slow WiFi can take more than 120 seconds to upload; the timeout triggers `controller.abort()`, node-fetch throws AbortError (message: "The user aborted a request"), and after catch it returns HTTP 500. The same problem affects the AI Lab upload endpoint (L1151) and the G-code download endpoint (L1337, 60s timeout)
+**Solution** (v5.37.3): Upload and download operations revert to bare `fetch` (no timeout). File size × network speed is uncontrollable, so a fixed timeout is unreasonable; when Moonraker is offline, TCP fails fast (RST/FIN), so no timeout protection is needed. List operations (list_printer_gcode) keep the 10s timeout (lightweight operations)
 
 ---
 
 #149 ✅
-**现象**：AI Lab（G-code 优化 + 打印助手）和 G-code 转换面板的所有用户可见文本为硬编码中文，切换 WebUI 语言到英文时这两个面板不跟随切换
-**根因**：`ailab.js` / `gcvt.js` 使用 IIFE `(function initAILab(){...})()` 在加载时一次性注入 innerHTML，文本硬编码中文；`webui.html` 的 `setLang()` 只更新 `[data-i18n]` 元素，不重新渲染这两个面板；IIFE 无法重复调用
-**解决方案**（v5.38.0）：
-1. **翻译函数**：新增 `aiT(zh, en)` / `gcvtT(zh, en)`，读取 `window.curLang`（'zh'/'en'）返回对应语言文本
-2. **IIFE 改为可重调用函数**：`(function initAILab(){...})()` → `function initAILab(){...}` + `initAILab();`，gcvt 同理。重新渲染前清除旧 modals（`['aiConfigModal','aiErrorModal','qaFab','qaPopup'].forEach` remove）避免重复注入
-3. **语言应用函数**：新增 `aiApplyLang()` / `gcvtApplyLang()`，重新调用 init 函数渲染面板；state 变量（`aiOptState` / `gcvtState` 等）在外层声明，重新渲染时保留
-4. **setLang 集成**：`webui.html setLang()` 末尾调用 `if(typeof aiApplyLang==='function')aiApplyLang(); if(typeof gcvtApplyLang==='function')gcvtApplyLang();`
-5. **文本替换**：ailab.js ~60 个文本点、gcvt.js ~30 个文本点，innerHTML 中用 `'+aiT('中文','English')+'` 拼接，动态 JS 中用 `aiT('中文','English')` 直接调用
+**Symptom**: All user-visible text in AI Lab (G-code optimization + print assistant) and the G-code conversion panel is hardcoded Chinese; switching the WebUI language to English doesn't switch these two panels
+**Root Cause**: `ailab.js` / `gcvt.js` use the IIFE `(function initAILab(){...})()` to inject innerHTML once at load time, with hardcoded Chinese text; `webui.html`'s `setLang()` only updates `[data-i18n]` elements and doesn't re-render these two panels; the IIFE can't be invoked again
+**Solution** (v5.38.0):
+1. **Translation functions**: add `aiT(zh, en)` / `gcvtT(zh, en)`, reading `window.curLang` ('zh'/'en') and returning the text for the corresponding language
+2. **IIFE → re-callable function**: `(function initAILab(){...})()` → `function initAILab(){...}` + `initAILab();`; same for gcvt. Before re-rendering, remove old modals (`['aiConfigModal','aiErrorModal','qaFab','qaPopup'].forEach` remove) to avoid duplicate injection
+3. **Language application functions**: add `aiApplyLang()` / `gcvtApplyLang()`, re-invoking the init functions to render the panels; state variables (`aiOptState` / `gcvtState`, etc.) are declared at the outer scope and preserved on re-render
+4. **setLang integration**: at the end of `webui.html setLang()` call `if(typeof aiApplyLang==='function')aiApplyLang(); if(typeof gcvtApplyLang==='function')gcvtApplyLang();`
+5. **Text replacement**: ~60 text points in ailab.js, ~30 in gcvt.js; use `'+aiT('<Chinese>','English')+'` concatenation in innerHTML and direct `aiT('<Chinese>','English')` calls in dynamic JS
 
 ---
 
 #150 ✅
-**现象**：用户在打印确认弹窗中无法得知 G-code 是 BambuStudio 还是 OrcaSlicer 格式，可能误传 BambuStudio 格式文件到设备触摸面板导致"未识别的gcode类型"错误（traps.md #103）
-**根因**：`webui.html showPrintDialog` 只显示文件名/耗材映射，不检测 G-code 格式；虽有 G-code 转换功能（gcvt 面板）但用户不知何时需要使用
-**解决方案**（v5.38.0）：
-1. **后端端点**：`server.js` 新增 `/api/ai/check_gcode_format.js` JSONP 端点，用 HTTP Range 请求（`Range: bytes=0-32767`）从 Moonraker 下载 G-code 前 32KB，复用 #116 验证的检测逻辑（`; FEATURE:` = bambu，`;TYPE:` = orca），返回 `{ok:true, format:"bambu"|"orca"|"unknown"}`
-2. **弹窗格式标识**：`showPrintDialog` 在 gcode_info 区域添加 `#gcodeFormatInfo` 占位（"检测格式中.../Detecting format..."），末尾异步调用端点：OrcaSlicer 格式显示绿色 ✓ 兼容；BambuStudio 格式显示橙色 ⚠ 警告 + "前往转换 →" 链接（`onclick="closePrintModal(true);switchTab('gcvt')"`）；未知格式显示灰色提示
-3. **Range 请求优势**：只下载前 32KB 而非完整文件（可能 50-100MB），格式标记在文件头部，检测快速且省带宽
+**Symptom**: In the print confirmation dialog, users can't tell whether the G-code is BambuStudio or OrcaSlicer format, and may mistakenly send BambuStudio-format files to the device touch panel, causing the "unrecognized gcode type" error (see traps.md #103)
+**Root Cause**: `webui.html showPrintDialog` only shows filename/filament mapping; it doesn't detect the G-code format. Although there's a G-code conversion feature (gcvt panel), users don't know when they need to use it
+**Solution** (v5.38.0):
+1. **Backend endpoint**: `server.js` adds the `/api/ai/check_gcode_format.js` JSONP endpoint, downloading the first 32KB of the G-code from Moonraker via an HTTP Range request (`Range: bytes=0-32767`), reusing the detection logic verified in #116 (`; FEATURE:` = bambu, `;TYPE:` = orca), returning `{ok:true, format:"bambu"|"orca"|"unknown"}`
+2. **Dialog format indicator**: `showPrintDialog` adds a `#gcodeFormatInfo` placeholder in the gcode_info area ("Detecting format..."); asynchronously calls the endpoint at the end: OrcaSlicer format shows a green ✓ compatible; BambuStudio format shows an orange ⚠ warning + "Convert →" link (`onclick="closePrintModal(true);switchTab('gcvt')"`); unknown format shows a gray hint
+3. **Range request advantage**: only downloads the first 32KB instead of the whole file (possibly 50-100MB); the format markers are at the file head, so detection is fast and bandwidth-friendly
 
 ---
 
 #151 ✅
-**现象**：BambuStudio 兼容包在 Linux 上无法正常安装使用：无 Linux 安装脚本、Bridge 配置路径硬编码 Windows 的 `%APPDATA%`（Linux 上生成 `~/AppData/Roaming/` 而非 `~/.config/`）、无开机自启和看门狗机制
-**根因**：
-1. `server.js` L16-L20 `APPDATA_DIR` 硬编码 `process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming")`，Linux 上 APPDATA 不存在，fallback 到 `~/AppData/Roaming/`（非 XDG 标准）
-2. `slice_agent.js` L68/L312/L328 同样硬编码 APPDATA 路径
-3. 只有 `install.ps1`/`install.bat`（PowerShell/CMD），无 `install.sh`
-4. 自启动用 Windows Startup 快捷方式 + VBS 隐藏启动，无 Linux 对应方案
-**解决方案**（v5.39.0）：
-1. **跨平台路径**：`server.js` L16-L22 和 `slice_agent.js` 3 处路径改为 `process.platform === "win32" ? APPDATA : XDG_CONFIG_HOME`，Windows 行为不变，Linux 用 `~/.config/`
-2. **install.sh**：9 步安装流程（镜像 install.ps1），检测 BambuStudio 安装方式（AppImage/.deb/目录/squashfs-root），用 `node -e` 处理 JSON 配置文件（避免 jq 依赖），systemd user service 优先 + .desktop autostart + cron 看门狗 fallback
-3. **uninstall.sh**：7 步清理，恢复用户 machine 配置
-4. **reinstall.sh**：3 步快速重装
-5. **start-bridge.sh**：通用启动器，systemd 和 autostart 共用
-6. **systemd user service**：`Restart=always` 内置看门狗，`systemctl --user enable/start bambustudio-bridge.service`
-7. **AppImage profiles**：AppImage 的 squashfs 只读，profiles 复制到 `~/.config/BambuStudio/system/`（可能被 BambuStudio 覆盖，提示用户可解压 AppImage 永久安装）
+**Symptom**: The BambuStudio compatibility pack can't be installed/used properly on Linux: no Linux install script; the Bridge config path hardcodes Windows' `%APPDATA%` (on Linux it creates `~/AppData/Roaming/` instead of `~/.config/`); no auto-start or watchdog mechanism
+**Root Cause**:
+1. `server.js` L16-L20 `APPDATA_DIR` hardcodes `process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming")`; on Linux APPDATA doesn't exist, falling back to `~/AppData/Roaming/` (not the XDG standard)
+2. `slice_agent.js` L68/L312/L328 likewise hardcodes the APPDATA path
+3. Only `install.ps1`/`install.bat` (PowerShell/CMD) exist, no `install.sh`
+4. Auto-start uses a Windows Startup shortcut + VBS hidden launcher, with no Linux equivalent
+**Solution** (v5.39.0):
+1. **Cross-platform path**: `server.js` L16-L22 and 3 places in `slice_agent.js` change to `process.platform === "win32" ? APPDATA : XDG_CONFIG_HOME`; Windows behavior unchanged, Linux uses `~/.config/`
+2. **install.sh**: 9-step install flow (mirroring install.ps1), detects the BambuStudio install method (AppImage/.deb/directory/squashfs-root), uses `node -e` to handle JSON config files (avoiding a jq dependency), systemd user service preferred + .desktop autostart + cron watchdog fallback
+3. **uninstall.sh**: 7-step cleanup, restores user machine config
+4. **reinstall.sh**: 3-step quick reinstall
+5. **start-bridge.sh**: universal launcher, shared by systemd and autostart
+6. **systemd user service**: `Restart=always` built-in watchdog, `systemctl --user enable/start bambustudio-bridge.service`
+7. **AppImage profiles**: AppImage's squashfs is read-only; profiles are copied to `~/.config/BambuStudio/system/` (may be overwritten by BambuStudio; users are told they can extract the AppImage for a permanent install)
 
 ---
 
 #142 ✅
-**现象**：server.js `renderSetupPage()` 的 mDNS 扫描结果页面中，`p.name` 和 `p.ip` 未转义直接拼入 `innerHTML`（L1430）。同一局域网的攻击者只需广播一个恶意的 mDNS 服务名（如 `<img src=x onerror="...">`），当用户在 setup 页面点击 "Scan Network" 时，恶意 JS 在 bridge 的 origin（localhost）下执行，可窃取配置或重定向打印机连接
-**根因**：setup 页面的内联 `<script>` 中直接用 `+p.name+` 和 `+p.ip+` 拼接 HTML，未调用任何转义函数。mDNS `service.name` 由 LAN 上的设备广播，完全可控
-**解决方案**（v5.37.2）：在 setup 页面 `<script>` 开头添加 `escHtml(s)` 函数（转义 `& < > " '`），将所有 innerHTML 中的 `p.name`/`p.ip` 替换为 `escHtml(p.name)`/`escHtml(p.ip)`（包括 `data-ip` 属性中的 `p.ip`）
+**Symptom**: In the mDNS scan results page of server.js `renderSetupPage()`, `p.name` and `p.ip` are concatenated into `innerHTML` without escaping (L1430). An attacker on the same LAN only needs to broadcast a malicious mDNS service name (e.g. `<img src=x onerror="...">`); when the user clicks "Scan Network" on the setup page, the malicious JS executes under the bridge's origin (localhost), potentially stealing config or redirecting the printer connection
+**Root Cause**: The setup page's inline `<script>` concatenates HTML with `+p.name+` and `+p.ip+` directly, without calling any escape function. mDNS `service.name` is broadcast by devices on the LAN and is fully controllable
+**Solution** (v5.37.2): Add an `escHtml(s)` function at the start of the setup page `<script>` (escaping `& < > " '`); replace `p.name`/`p.ip` in all innerHTML with `escHtml(p.name)`/`escHtml(p.ip)` (including `p.ip` in the `data-ip` attribute)
 
 ---
 
 #143 ✅
-**现象**：dialog.js `fetchPrintTask` 仍使用 node-fetch v2 非标准的 `timeout: 5000` 选项（L18），v5.37.0 标准化了 server.js 中 8 处但遗漏了此处。node-fetch v3 和 Node.js 内置 fetch 会静默忽略此选项，导致 Moonraker 不可达时 `fetchPrintTask` 无限挂起，阻塞打印确认对话框
-**根因**：v5.37.0 fetchWithTimeout 标准化时只检查了 server.js，未检查 dialog.js
-**解决方案**（v5.37.2）：在 `fetchPrintTask` 中改用 `AbortController` + `signal`（与 `fetchWithTimeout` 相同模式），5 秒超时
+**Symptom**: dialog.js `fetchPrintTask` still uses the node-fetch v2 non-standard `timeout: 5000` option (L18); v5.37.0 standardized 8 places in server.js but missed this one. node-fetch v3 and the Node.js built-in fetch silently ignore this option, so when Moonraker is unreachable `fetchPrintTask` hangs forever, blocking the print confirmation dialog
+**Root Cause**: When v5.37.0 standardized fetchWithTimeout, only server.js was checked; dialog.js wasn't
+**Solution** (v5.37.2): In `fetchPrintTask`, use `AbortController` + `signal` instead (same pattern as `fetchWithTimeout`), 5-second timeout
 
 ---
 
 #144 ✅
-**现象**：server.js 三处 AI Lab 端点使用裸 `fetch` 无超时保护：1) `upload_to_printer`（L1139）；2) `list_printer_gcode`（L1288）；3) `fetch_printer_gcode`（L1324）。Moonraker 响应缓慢或网络中断时请求无限挂起，JSONP 响应永不返回，前端 `<script>` 标签永久 pending
-**根因**：v5.37.0 标准化了 Moonraker 相关的 fetch 调用，但这三处 AI Lab 端点的 fetch 被遗漏
-**解决方案**（v5.37.2）：三处 `fetch` 替换为 `fetchWithTimeout`：上传 120s（大文件）、列表默认超时（10s）、下载 60s
+**Symptom**: Three AI Lab endpoints in server.js use bare `fetch` with no timeout protection: 1) `upload_to_printer` (L1139); 2) `list_printer_gcode` (L1288); 3) `fetch_printer_gcode` (L1324). When Moonraker responds slowly or the network is interrupted, the request hangs forever, the JSONP response never returns, and the frontend `<script>` tag stays pending permanently
+**Root Cause**: v5.37.0 standardized Moonraker-related fetch calls, but these three AI Lab endpoint fetches were missed
+**Solution** (v5.37.2): Replace the three `fetch` calls with `fetchWithTimeout`: upload 120s (large files), list default timeout (10s), download 60s
 
 ---
 
 #145 ✅
-**现象**：webui.html 文件列表 L866 `escHtml(f.path).replace(/'/g,"\\'")` 双重转义失效导致 XSS。`escHtml` 先将 `'` 转为 `&#39;`，后续 `.replace(/'/g,"\\'")` 找不到字面 `'` 是空操作。但浏览器解析 HTML 属性 `onclick="printFile('...')"` 时将 `&#39;` 解码回 `'`，可闭合 JS 字符串。攻击向量：打印机上存在文件名含 `'` 的 G-code（如 `test');alert(1);//.gcode`），用户打开文件列表时触发任意 JS 执行
-**根因**：转义顺序错误——应先 JS 转义再 HTML 转义，或完全避免内联 JS 字符串拼接
-**解决方案**（v5.37.2）：改用 `data-path="'+escHtml(f.path)+'"` 属性 + `onclick="printFile(this.dataset.path)"`。浏览器自动解码 HTML 实体后通过 `dataset.path` 获取原始值，无注入风险
+**Symptom**: webui.html file list L866 `escHtml(f.path).replace(/'/g,"\\'")` double-escaping fails, causing XSS. `escHtml` first converts `'` to `&#39;`; the subsequent `.replace(/'/g,"\\'")` can't find a literal `'` and is a no-op. But when the browser parses the HTML attribute `onclick="printFile('...')"`, it decodes `&#39;` back to `'`, which can close the JS string. Attack vector: a G-code file on the printer whose filename contains `'` (e.g. `test');alert(1);//.gcode`); arbitrary JS executes when the user opens the file list
+**Root Cause**: Wrong escaping order — JS escaping should come first, then HTML escaping, or inline JS string concatenation should be avoided entirely
+**Solution** (v5.37.2): Use the `data-path="'+escHtml(f.path)+'"` attribute + `onclick="printFile(this.dataset.path)"`. The browser auto-decodes HTML entities and the original value is obtained via `dataset.path`, with no injection risk
 
 ---
 
 #146 ✅
-**现象**：ailab.js `aiEscapeHtml`（L879）和 gcvt.js `gcvtEsc`（L11）只转义 4 个字符（`& < > "`），缺少 `'` → `&#39;`，与 webui.html `escHtml` 的 5 个字符不一致。当前用途下（内容进入 innerHTML 文本节点）风险较低，但是一个不一致的"地雷"——未来如果开发者将输出放入单引号属性上下文就会触发 XSS
-**根因**：v5.35.0 XSS 修复时未统一所有转义函数
-**解决方案**（v5.37.2）：两个函数都补齐 `.replace(/'/g,'&#39;')`，与 `escHtml` 保持一致
+**Symptom**: ailab.js `aiEscapeHtml` (L879) and gcvt.js `gcvtEsc` (L11) only escape 4 characters (`& < > "`), missing `'` → `&#39;`, inconsistent with webui.html `escHtml`'s 5 characters. Under current usage (content enters innerHTML text nodes) the risk is low, but it's an inconsistent "landmine" — if a developer later puts output into a single-quoted attribute context, it would trigger XSS
+**Root Cause**: The v5.35.0 XSS fix didn't unify all escape functions
+**Solution** (v5.37.2): Add `.replace(/'/g,'&#39;')` to both functions, consistent with `escHtml`
 
 ---
 
 #147 ✅
-**现象**：server.js `confirm_print.js` 和 `start_print.js` 端点从 GET URL query 参数 `extruder_map_table` 直接 `JSON.parse`，无长度限制和类型校验（L447-448、L485-486）。攻击者可发送超长 query 参数导致 `JSON.parse` 消耗大量 CPU/内存（DoS），或传入非数组类型导致后续 `.map()` 崩溃
-**根因**：Express 默认不对 query string 设长度上限，解析后未校验类型
-**解决方案**（v5.37.2）：添加 `length > 4096` 检查（抛出 "too large"）+ `Array.isArray` 校验（抛出 "not an array"），catch 分支将 mapTable 重置为 `[]`
+**Symptom**: server.js `confirm_print.js` and `start_print.js` endpoints `JSON.parse` the GET URL query parameter `extruder_map_table` directly, with no length limit or type validation (L447-448, L485-486). Attackers can send oversized query parameters causing `JSON.parse` to consume lots of CPU/memory (DoS), or pass non-array types causing subsequent `.map()` to crash
+**Root Cause**: Express sets no length limit on query strings by default, and no type validation is done after parsing
+**Solution** (v5.37.2): Add a `length > 4096` check (throwing "too large") + `Array.isArray` validation (throwing "not an array"); the catch branch resets mapTable to `[]`
 
 ---
 
 #141 ✅
-**现象**：G-code 转换工具转换后的文件 `EXECUTABLE_BLOCK` 只包含启动代码（~80 行），`PRINT_END` 和整个打印过程在 `EXECUTABLE_BLOCK` 之外。对比 OrcaSlicer 原生文件，其 `EXECUTABLE_BLOCK` 包含了从 `PRINT_START` 到 `PRINT_END` 的整个打印过程。这可能导致 U1 设备面板无法正确识别打印范围。
-**根因**：`slice_agent.js convertGcodeContent` 函数在 `newExecBlock` 末尾添加了 `EXECUTABLE_BLOCK_END`（L1356），然后删除了 printBody 中的原始 `EXECUTABLE_BLOCK_END`（L1417），导致 EXEC 块只包含 OrcaSlicer 启动代码，body 在 EXEC 外。
-**解决方案**（v5.37.1）：1) `newExecBlock` 不再添加 `EXECUTABLE_BLOCK_END`；2) 在 `convertedBody` 末尾（PRINT_END 之后）添加 `EXECUTABLE_BLOCK_END`，包裹整个打印过程（EXEC_START → 启动代码 → body → PRINT_END → EXEC_END），与 OrcaSlicer 原生格式一致。新增单元测试验证 EXEC_END 在 PRINT_END 之后。
+**Symptom**: After conversion by the G-code conversion tool, the file's `EXECUTABLE_BLOCK` only contains the start code (~80 lines); `PRINT_END` and the entire print process are outside the `EXECUTABLE_BLOCK`. Compared with native OrcaSlicer files, their `EXECUTABLE_BLOCK` contains the entire print process from `PRINT_START` to `PRINT_END`. This may prevent the U1 device panel from correctly recognizing the print range
+**Root Cause**: In slice_agent.js, the `convertGcodeContent` function added `EXECUTABLE_BLOCK_END` at the end of `newExecBlock` (L1356), then deleted the original `EXECUTABLE_BLOCK_END` in printBody (L1417), causing the EXEC block to contain only the OrcaSlicer start code, with the body outside the EXEC
+**Solution** (v5.37.1): 1) `newExecBlock` no longer adds `EXECUTABLE_BLOCK_END`; 2) add `EXECUTABLE_BLOCK_END` at the end of `convertedBody` (after PRINT_END), wrapping the entire print process (EXEC_START → start code → body → PRINT_END → EXEC_END), consistent with the native OrcaSlicer format. Added unit tests verifying EXEC_END comes after PRINT_END
 
 ---
 
 #139 ✅
-**现象**：server.js 中 8 处 fetch 调用使用 node-fetch v2 非标准的 `timeout` 选项（`fetch(url, { timeout: 10000 })`），这是 v2 专有 API，node-fetch v3 和 Node.js 内置 fetch 均不支持。未来升级 node-fetch 或切换内置 fetch 时所有超时将失效
-**根因**：node-fetch v2 在 options 中提供了非标准的 `timeout` 字段，但这不是 Fetch 规范的一部分。标准做法是使用 `AbortController` + `signal`
-**解决方案**（v5.37.0）：新增 `fetchWithTimeout(url, options, timeoutMs)` helper 函数，内部用 `AbortController` + `setTimeout` 实现超时，返回标准 fetch Promise。8 处 fetch 调用全部替换：moonrakerFetch / proxy.js / init-data.js / check_update / cam_snapshot / upload / proxyToMoonraker / webcam proxy。未升级 node-fetch 版本（v3 是纯 ESM，不兼容 CommonJS 项目），但专有 API 依赖已消除
+**Symptom**: 8 fetch calls in server.js use the node-fetch v2 non-standard `timeout` option (`fetch(url, { timeout: 10000 })`), a v2-only API that neither node-fetch v3 nor the Node.js built-in fetch supports. If node-fetch is upgraded or the built-in fetch is adopted in the future, all timeouts would silently stop working
+**Root Cause**: node-fetch v2 provides the non-standard `timeout` field in options, but it isn't part of the Fetch spec. The standard approach is `AbortController` + `signal`
+**Solution** (v5.37.0): Add the `fetchWithTimeout(url, options, timeoutMs)` helper function, implementing the timeout internally with `AbortController` + `setTimeout`, returning a standard fetch Promise. Replace all 8 fetch calls: moonrakerFetch / proxy.js / init-data.js / check_update / cam_snapshot / upload / proxyToMoonraker / webcam proxy. node-fetch wasn't upgraded (v3 is pure ESM, incompatible with the CommonJS project), but the dependency on the proprietary API is gone
 
 ---
 
 #140 ✅
-**现象**：patchGcode 和 convertGcode 函数将文件 I/O（读文件 + 写文件）和核心逻辑混在一起，无法直接单元测试。测试需要创建临时文件、设置目录路径，脆弱且慢
-**根因**：v5.20.0 初版实现时函数直接操作文件系统，未分离 I/O 和逻辑
-**解决方案**（v5.37.0）：提取纯函数 `patchGcodeContent(content, patchPlan)` 和 `convertGcodeContent(content)`，只接受字符串内容、返回结果字符串，无文件 I/O 副作用。原 patchGcode/convertGcode 改为读文件 + 调用纯函数 + 写文件的薄包装。纯函数导出到 module.exports 供测试直接调用，28 个单元测试覆盖 5 种 patch 操作 + 格式检测 + 转换逻辑
+**Symptom**: The patchGcode and convertGcode functions mix file I/O (read file + write file) with core logic, making direct unit testing impossible. Tests need to create temp files and set directory paths — fragile and slow
+**Root Cause**: The v5.20.0 first implementation had the functions operate on the filesystem directly, without separating I/O and logic
+**Solution** (v5.37.0): Extract the pure functions `patchGcodeContent(content, patchPlan)` and `convertGcodeContent(content)`, which only accept string content and return result strings with no file I/O side effects. The original patchGcode/convertGcode become thin wrappers of read file + call pure function + write file. The pure functions are exported to module.exports for direct test calls; 28 unit tests cover 5 patch operations + format detection + conversion logic
 
 ---
 
 #152 ✅
-**现象**：Bridge 启动日志报 `Failed to load config: Unexpected token '﻿', "﻿{"host":""... is not valid JSON`，配置加载失败回退默认值（printer_host 为空、bind 回 127.0.0.1），即使 bridge_config.json 内容看起来完全合法
-**根因**：Windows PowerShell 5.1 的 `Set-Content -Encoding UTF8` 和旧版记事本"UTF-8"保存会在文件头写入 BOM（`\uFEFF` 三字节 EF BB BF）。`fs.readFileSync(path, "utf-8")` 不会自动剥离 BOM，`JSON.parse` 遇到首字符 `\uFEFF` 直接抛 SyntaxError。server.js loadConfig（v5.39.0 及之前 L44-53）无 BOM 防御
-**解决方案**（v5.44.0）：loadConfig 读取后剥离 BOM：`fs.readFileSync(CONFIG_FILE, "utf-8").replace(/^\uFEFF/, "")` 再 JSON.parse。手工写配置文件时用 `[System.IO.File]::WriteAllText()`（无 BOM）或 PowerShell 7 的 `Set-Content -Encoding utf8NoBOM`
+**Symptom**: The Bridge startup log reports `Failed to load config: Unexpected token '﻿', "﻿{"host":""... is not valid JSON`; config loading fails and falls back to defaults (printer_host empty, bind back to 127.0.0.1), even though the bridge_config.json content looks completely valid
+**Root Cause**: Windows PowerShell 5.1's `Set-Content -Encoding UTF8` and old Notepad "UTF-8" saves write a BOM (`\uFEFF`, bytes EF BB BF) at the file head. `fs.readFileSync(path, "utf-8")` doesn't auto-strip the BOM; `JSON.parse` throws SyntaxError immediately on the leading `\uFEFF` character. server.js loadConfig (v5.39.0 and earlier, L44-53) has no BOM defense
+**Solution** (v5.44.0): loadConfig strips the BOM after reading: `fs.readFileSync(CONFIG_FILE, "utf-8").replace(/^\uFEFF/, "")` before JSON.parse. When hand-writing config files, use `[System.IO.File]::WriteAllText()` (no BOM) or PowerShell 7's `Set-Content -Encoding utf8NoBOM`
 
 ---
 
 #153 ✅
-**现象**：`node --test test/net_utils.test.js test/patch_gcode.test.js test/convert_gcode.test.js` 三文件组合运行时 convert_gcode.test.js 偶发失败（报 `test failed` 无具体断言信息），单文件运行 12/12 全过，两两组合也全过；重跑三文件组合又 44/44 全过
-**根因**：node --test 默认按 CPU 核数并行起子进程跑测试文件，测试间存在偶发资源竞争（convert/patch 测试共享 slice_agent 模块与临时文件操作），非确定性失败
-**解决方案**（v5.44.0）：作为测试运行注意事项记录——组合运行偶发失败时先重跑确认是否偶发；CI 中可加 `--test-concurrency=1` 串行执行规避。测试代码本身无需改动
+**Symptom**: When running `node --test test/net_utils.test.js test/patch_gcode.test.js test/convert_gcode.test.js` (three files together), convert_gcode.test.js intermittently fails (reports `test failed` with no specific assertion info); running each file alone passes 12/12, and pairwise combinations all pass; re-running the three-file combination passes 44/44
+**Root Cause**: node --test by default runs test files in parallel subprocesses according to CPU core count; there's intermittent resource contention between tests (convert/patch tests share the slice_agent module and temp file operations), causing non-deterministic failures
+**Solution** (v5.44.0): Recorded as a test-running note — when combined runs intermittently fail, re-run first to confirm whether it's intermittent; in CI, `--test-concurrency=1` can be added for serial execution. The test code itself needs no changes
 
 ---
 
 #154 ✅
-**现象**：外网设备经 Tailscale 直连家里 Bridge（bind=tailnet，`http://100.x.x.x:13628`）连接超时，但家里本机 curl 同地址正常、Bridge 日志无任何请求记录；本机模拟远程（curl 自己的 tailnet IP）走的也是内部环回路径，测不出该问题
-**根因**：Windows 首次弹"允许 node.js 通信"窗口时点了"取消"，防火墙自动生成两条入站 Block 规则（`TCP/UDP Query User{...}C:\program files\nodejs\node.exe`，Private+Public 全端口全地址）；且 Windows 防火墙 Block 规则优先级高于 Allow——即使再新建放行规则也无效，必须删除 Block 规则（需管理员）。本机自连不经过防火墙入站过滤，所以本地测试永远发现不了
-**解决方案**（v5.44.1）：首选 `tailscale serve --bg http://127.0.0.1:13628`——tailscaled 服务在本机 loopback 代理流量，完全绕过防火墙，无需提权；若要直连模式，管理员 PowerShell 执行：`Get-NetFirewallRule -Direction Inbound | Where-Object { $_.DisplayName -like "*node*" -and $_.Action -eq "Block" } | Remove-NetFirewallRule; New-NetFirewallRule -DisplayName "BambuStudio Bridge (Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 13628 -RemoteAddress 100.64.0.0/10 -Action Allow`
+**Symptom**: An external device via Tailscale connecting directly to the home Bridge (bind=tailnet, `http://100.x.x.x:13628`) times out, but locally on the home machine `curl` to the same address works and the Bridge log shows no request records; simulating remote from the local machine (curl of your own tailnet IP) goes through the internal loopback path and can't detect the problem
+**Root Cause**: When Windows first popped the "Allow node.js to communicate" window, "Cancel" was clicked; the firewall auto-generated two inbound Block rules (`TCP/UDP Query User{...}C:\program files\nodejs\node.exe`, Private+Public, all ports all addresses). And Windows firewall Block rules take priority over Allow — even creating new allow rules is ineffective; the Block rules must be deleted (requires admin). Local self-connection doesn't pass through firewall inbound filtering, so local testing never reveals it
+**Solution** (v5.44.1): Preferred: `tailscale serve --bg http://127.0.0.1:13628` — the tailscaled service proxies traffic on the local loopback, completely bypassing the firewall, no elevation needed; for direct-connect mode, run in an admin PowerShell: `Get-NetFirewallRule -Direction Inbound | Where-Object { $_.DisplayName -like "*node*" -and $_.Action -eq "Block" } | Remove-NetFirewallRule; New-NetFirewallRule -DisplayName "BambuStudio Bridge (Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 13628 -RemoteAddress 100.64.0.0/10 -Action Allow`
 
 ---
 
 #155 ✅
-**现象**：v5.44.0 经 `tailscale serve`（`https://<机器名>.ts.net` → `127.0.0.1:13628`）远程打印时，外网用户点 Print 后家里桌面又弹出原生确认对话框、远程请求挂起——远程请求被误判为本地
-**根因**：serve 由 tailscaled 在本机 loopback 发起代理连接，Bridge 看到的 `req.socket.remoteAddress` 是 `127.0.0.1`；v5.44.0 的 isLocalAddress 仅看 socket 地址 → 误判本地。tailscaled 代理会携带 `X-Forwarded-For`（真实客户端 tailnet IP），但 v5.44.0 未识别该头
-**解决方案**（v5.44.1）：netUtils.js 新增 `isLocalRequest(req)`——loopback 且无 X-Forwarded-For 才判本地；loopback + XFF = 经本地反向代理的远程请求，走远程确认流程（WebUI 确认，桌面零弹窗）。信任边界安全：非 loopback 来源不受 XFF 影响（本来就判远程），外部无法通过伪造 XFF 获得本地待遇
+**Symptom**: With v5.44.0 serving via `tailscale serve` (`https://<machine>.ts.net` → `127.0.0.1:13628`) for remote printing, when an external user clicks Print, the home desktop pops up the native confirmation dialog again and the remote request hangs — the remote request is misjudged as local
+**Root Cause**: serve makes tailscaled initiate the proxy connection on the local loopback; the `req.socket.remoteAddress` the Bridge sees is `127.0.0.1`; v5.44.0's isLocalAddress only looks at the socket address → misjudges as local. The tailscaled proxy carries `X-Forwarded-For` (the real client tailnet IP), but v5.44.0 doesn't recognize that header
+**Solution** (v5.44.1): netUtils.js adds `isLocalRequest(req)` — loopback and no X-Forwarded-For means local; loopback + XFF = remote request through a local reverse proxy, goes through the remote confirmation flow (WebUI confirmation, zero desktop dialogs). Trust boundary security: non-loopback sources are unaffected by XFF (already judged remote), and external parties can't obtain local treatment by forging XFF
 
 ---
 
 #156 ✅
-**现象**：`tailscale serve --bg --set-path=/download <本地目录>` 报错 `401 Unauthorized: must be a Windows local admin to serve a path or Unix socket`，serve 静态目录配置失败（同账号 proxy 模式 `--set-path=/ http://127.0.0.1:13628` 却正常）
-**根因**：Tailscale Windows 客户端安全模型——serve 静态文件系统目标（file/directory target）要求本地管理员权限（tailscaled 以 SYSTEM 运行需验证用户可访问任意路径），而 proxy 到 TCP 端口不涉及文件系统访问控制、无需提权。用户不在家无法 UAC
-**解决方案**（v5.44.1 部署）：下载服务改由 Bridge 自身静态路由承载——利用既有 `/fluidd` express.static 路由（指向 web/dist），zip 放入部署目录 `web\dist\` 即可通过 `https://<machine>.ts.net/fluidd/<name>.zip` 下载，零代码改动
+**Symptom**: `tailscale serve --bg --set-path=/download <local directory>` errors with `401 Unauthorized: must be a Windows local admin to serve a path or Unix socket`; serving a static directory fails (the same account's proxy mode `--set-path=/ http://127.0.0.1:13628` works fine)
+**Root Cause**: Tailscale Windows client security model — serving static filesystem targets (file/directory target) requires local admin privileges (tailscaled runs as SYSTEM and must verify the user can access arbitrary paths), while proxying to a TCP port doesn't involve filesystem access control and needs no elevation. The user isn't home and can't do UAC
+**Solution** (v5.44.1 deployment): The download service is instead served by the Bridge's own static routing — reusing the existing `/fluidd` express.static route (pointing to web/dist); place the zip in the deployment directory `web\dist\` and it can be downloaded via `https://<machine>.ts.net/fluidd/<name>.zip`, zero code changes
 
 ---
 
 #157 ✅
-**现象**：非管理员会话注册/修改计划任务全部失败——`Register-ScheduledTask`（S4U 或默认 principal）报 `Access is denied (0x80070005)`；`schtasks /create` 和 `/change` 同样拒绝（/change 还要求交互输入用户密码）
-**根因**：该 Windows 环境普通账户对任务计划程序无写权限，且用户不在家无法 UAC 提权确认
-**解决方案**（v5.44.1 部署）：不重注册。残留的旧 watchdog 任务（指向 `C:\Program Files\Bambu Studio\bridge\watchdog.ps1`）依然可用——watchdog.ps1 逻辑优先通过 VBS 拉起 Bridge，而 VBS 已重指 `%LOCALAPPDATA%\BambuStudio-Bridge\app\server.js`，自愈链路完整（仅 VBS 被删除时才会 fallback 启动旧版）。将来有管理员权限时用 install-common.psm1 的 `Register-BridgeWatchdog -BridgeDir <新路径>` 重注册即可
+**Symptom**: In a non-admin session, all scheduled task registration/modification fails — `Register-ScheduledTask` (S4U or default principal) reports `Access is denied (0x80070005)`; `schtasks /create` and `/change` are also rejected (/change additionally requires interactive user password entry)
+**Root Cause**: This Windows environment's normal account has no write permission to the Task Scheduler, and the user isn't home so UAC elevation confirmation isn't possible
+**Solution** (v5.44.1 deployment): Don't re-register. The leftover old watchdog task (pointing to `C:\Program Files\Bambu Studio\bridge\watchdog.ps1`) still works — watchdog.ps1 logic prefers launching the Bridge via VBS, and the VBS now points to `%LOCALAPPDATA%\BambuStudio-Bridge\app\server.js`, so the self-healing chain is complete (it only falls back to starting the old version if the VBS is deleted). When admin rights are available later, re-register with `Register-BridgeWatchdog -BridgeDir <new path>` from install-common.psm1
 
 ---
 
 #158 ✅
-**现象**：远程模式安装后用户 machine 配置的 print_host 始终未被改写（仍指 127.0.0.1:13628 或为空），外网 BambuStudio 装完仍进入"扫描局域网配置设备 IP"的初始界面。本地模式因默认值恰好相同而一直无感，bug 自 v5.36.0 引入 `Patch-UserMachineConfigs` 起潜伏，v5.45.0 远程模式才暴露
-**根因**：install-common.psm1 `Patch-UserMachineConfigs` 用 `$_.DirectoryName -match '\\machine\\'` 过滤文件——正则要求 `machine` 后必须还有路径分隔符，而 machine profile 文件直接位于 `...\user\<profile>\machine\` 目录本身（无子目录），DirectoryName 以 `\machine` 结尾且无尾随分隔符，正则永不匹配，patch 循环遍历 0 个文件静默通过
-**解决方案**（v5.45.0）：正则改为 `'\\machine\\?$'`（machine 目录结尾允许有/无尾随分隔符，`$` 锚定结尾）。PowerShell `-match` 为 .NET 正则，`\\` 匹配一个反斜杠
+**Symptom**: After remote-mode installation, the user machine config's print_host is never rewritten (still points to 127.0.0.1:13628 or is empty); an external BambuStudio still enters the initial "scan LAN to configure device IP" screen after install. Local mode was never noticed because the defaults happen to be the same; the bug has been latent since `Patch-UserMachineConfigs` was introduced in v5.36.0 and was only exposed by v5.45.0's remote mode
+**Root Cause**: install-common.psm1 `Patch-UserMachineConfigs` filters files with `$_.DirectoryName -match '\\machine\\'` — the regex requires another path separator after `machine`, but machine profile files are located directly in the `...\user\<profile>\machine\` directory itself (no subdirectories); the DirectoryName ends with `\machine` with no trailing separator, so the regex never matches and the patch loop silently iterates over 0 files
+**Solution** (v5.45.0): Change the regex to `'\\machine\\?$'` (machine directory ending, allowing with/without trailing separator, `$` anchors the end). PowerShell `-match` uses .NET regex, where `\\` matches a single backslash
 
 ---
 
 #159 ✅
-**现象**：正式版 BambuStudio（配置目录 `%APPDATA%\BambuStudio`）安装兼容包后，machine 配置 patch / 缓存清理全部不生效，Beta 版（`%APPDATA%\BambuStudioBeta`）一切正常
-**根因**：install-common.psm1 各配置操作（Clear-BambuSystemCache / Clean-SnapmakerEntriesFromConf / Patch-UserMachineConfigs）及 install.ps1/reinstall.ps1 的用户预设检测硬编码单一目录名——项目开发期一直用 Beta 版测试，正式版通道被完全遗漏
-**解决方案**（v5.45.0）：新增 `Get-BambuConfigDirs` 统一入口：遍历 `BambuStudio` + `BambuStudioBeta` 两个候选目录，返回所有存在者；上述全部消费点改为 foreach 双通道遍历，两个版本通道行为一致
+**Symptom**: After installing the compatibility pack on the release version of BambuStudio (config directory `%APPDATA%\BambuStudio`), machine config patching / cache cleanup all have no effect; the Beta version (`%APPDATA%\BambuStudioBeta`) works fine
+**Root Cause**: The config operations in install-common.psm1 (Clear-BambuSystemCache / Clean-SnapmakerEntriesFromConf / Patch-UserMachineConfigs) and the user preset detection in install.ps1/reinstall.ps1 hardcode a single directory name — the project was always tested with the Beta version during development, and the release channel was completely missed
+**Solution** (v5.45.0): Add a unified `Get-BambuConfigDirs` entry point: iterate both candidate directories `BambuStudio` + `BambuStudioBeta`, returning all that exist; change all the above consumers to foreach dual-channel iteration so both version channels behave identically
 
 ---
 
 #160 ✅
-**现象**：Linux 上 `bash install.sh` 报一串语法错误（如 `syntax error near unexpected token $'\r'`），脚本完全无法执行
-**根因**：仓库中 .sh 文件以 CRLF（Windows 换行）保存，bash 把每行行尾的 `\r` 当作命令字符；v5.39.0 的 install.sh/reinstall.sh/uninstall.sh 在 Windows 环境生成，未保持 LF
-**解决方案**（v5.45.0）：三个 .sh 全部转为 LF 保存；.gitattributes 补 `*.sh text eol=lf` 防回归（编辑 .sh 时注意编辑器不要转回 CRLF）
+**Symptom**: Running `bash install.sh` on Linux reports a string of syntax errors (e.g. `syntax error near unexpected token $'\r'`), and the script can't execute at all
+**Root Cause**: The .sh files in the repo are saved with CRLF (Windows newlines); bash treats each line's trailing `\r` as part of the command. v5.39.0's install.sh/reinstall.sh/uninstall.sh were generated in a Windows environment and didn't keep LF
+**Solution** (v5.45.0): Convert all three .sh files to LF; add `*.sh text eol=lf` to .gitattributes to prevent regression (be careful not to convert back to CRLF when editing .sh files)
 
 ---
 
 #161 ✅
-**现象**：级联模式下 Bridge A 请求 Bridge B 的 `/server/info` 报 `Invalid response body while trying to fetch http://127.0.0.1:13629/server/info: incorrect header check`；`curl --compressed` 直连 B 也返回空
-**根因**：proxyToMoonraker 用 node-fetch v2 请求 Moonraker（默认 compress:true，自动解压 gzip），`r.arrayBuffer()` 拿到的已是解压后明文；但转发响应时复制了上游全部响应头（含 `content-encoding: gzip` 与 `content-length`），对外发出"声称 gzip 实为明文"的不一致响应。任何遵守 content-encoding 的客户端（node-fetch / curl --compressed / 浏览器 fetch）都会尝试 gunzip 明文 → zlib "incorrect header check"。非级联模式下 BambuStudio 的 HTTP 客户端恰好不发送 accept-encoding 或忽略该头而潜伏；级联 A→B 用 node-fetch 自动带 `accept-encoding: gzip` 必现
-**解决方案**（v5.46.0）：server.js 两处代理（proxyToMoonraker + webcam）的 skipHeaders 数组增加 `"content-encoding"`、`"content-length"`——body 已解压，原编码头必须剥离
+**Symptom**: In cascade mode, Bridge A requesting Bridge B's `/server/info` reports `Invalid response body while trying to fetch http://127.0.0.1:13629/server/info: incorrect header check`; `curl --compressed` direct to B also returns empty
+**Root Cause**: proxyToMoonraker requests Moonraker with node-fetch v2 (default compress:true, auto-decompresses gzip); `r.arrayBuffer()` gets the already-decompressed plaintext. But when forwarding the response, it copies all upstream response headers (including `content-encoding: gzip` and `content-length`), emitting an inconsistent response that "claims gzip but is actually plaintext". Any client honoring content-encoding (node-fetch / curl --compressed / browser fetch) tries to gunzip the plaintext → zlib "incorrect header check". In non-cascade mode, BambuStudio's HTTP client happens to not send accept-encoding or ignores that header, so it stays latent; cascade A→B uses node-fetch which automatically sends `accept-encoding: gzip`, always reproducing it
+**Solution** (v5.46.0): In server.js, add `"content-encoding"`, `"content-length"` to the skipHeaders arrays of the two proxies (proxyToMoonraker + webcam) — the body is already decompressed, so the original encoding headers must be stripped
 
 ---
 
 #162 ✅
-**现象**：用 BRIDGE_PORT 起第二个 Bridge 实例做级联测试（A:13630 → B:13629 → 打印机），A/B 运行时互相覆盖连接目标——A 保存 upstream 配置后 B 一旦重启就也变成级联模式
-**根因**：APPDATA_DIR 固定为 `%APPDATA%\BambuStudio-Bridge`，BRIDGE_PORT 只覆盖端口；loadConfig/saveConfig 与 bridge.log 全部落同一目录，双实例共享状态
-**解决方案**（v5.46.0）：server.js 支持 `BRIDGE_CONFIG_DIR` 环境变量覆盖配置目录（与 BRIDGE_PORT 配对使用）。级联测试：B 用 `$env:BRIDGE_CONFIG_DIR="$env:TEMP\bridge-test-b"`，A 用 `...\bridge-test-a`，各自隔离 bridge_config.json + bridge.log
+**Symptom**: Using BRIDGE_PORT to start a second Bridge instance for cascade testing (A:13630 → B:13629 → printer), A/B overwrite each other's connection targets while running — after A saves its upstream config, B becomes cascade mode too once it restarts
+**Root Cause**: APPDATA_DIR is fixed to `%APPDATA%\BambuStudio-Bridge`; BRIDGE_PORT only overrides the port. loadConfig/saveConfig and bridge.log all land in the same directory, so the two instances share state
+**Solution** (v5.46.0): server.js supports the `BRIDGE_CONFIG_DIR` environment variable to override the config directory (paired with BRIDGE_PORT). Cascade testing: B uses `$env:BRIDGE_CONFIG_DIR="$env:TEMP\bridge-test-b"`, A uses `...\bridge-test-a`, each isolating bridge_config.json + bridge.log
 
 ---
 
 #163 ✅
-**现象**：v5.45.0 验证记录"52 个单元测试全过"，但 v5.46.0 开发中 `npm test` 只跑出 29 个——test/ 下 3 个测试文件只执行了 2 个
-**根因**：package.json 的 test script（`node --test test/patch_gcode.test.js test/convert_gcode.test.js`）在历次编辑中丢失了 test/net_utils.test.js（v5.44.0 新增该文件时未同步进 script，或后续编辑覆盖），测试覆盖静默缩水 23 个用例且不报错
-**解决方案**（v5.46.0）：test script 补全为 `node --test test/patch_gcode.test.js test/convert_gcode.test.js test/net_utils.test.js`，恢复 52/52；更稳妥做法可改 `node --test test/` 目录形式，新增测试文件自动纳入
+**Symptom**: v5.45.0 verification records "52 unit tests all pass", but during v5.46.0 development `npm test` only runs 29 — only 2 of the 3 test files under test/ are executed
+**Root Cause**: The package.json test script (`node --test test/patch_gcode.test.js test/convert_gcode.test.js`) lost test/net_utils.test.js during past edits (when v5.44.0 added that file it wasn't synced into the script, or a later edit overwrote it); test coverage silently shrank by 23 cases with no error
+**Solution** (v5.46.0): Complete the test script as `node --test test/patch_gcode.test.js test/convert_gcode.test.js test/net_utils.test.js`, restoring 52/52; a more robust approach is to change to the `node --test test/` directory form, automatically including newly added test files
 
 ---
 
 #164 ✅
-**现象**：BambuStudio 工程配置 8 色耗材、打印实际使用 2/4/6/8 号色时，Device 标签页打印确认框的耗材映射只显示前 4 行（gcode 前 4 槽），第 6/8 号色（索引 5/7）无法映射也无法手动更改——槽位 4-7 的颜色被静默丢弃
-**根因**：webui.html `showPrintDialog`/`refreshMapStatus`/`doPrint` 三处把 gcode 逻辑槽位硬编码为 4（`for i<4` / `filamentMap=[0,1,2,3]`），而 BambuStudio 元数据（`filament_type`/`filament_colour`/`filament_used_mm`，分号分隔）按工程槽位数返回（8 槽工程返回 8 项）。索引 ≥4 的槽不渲染映射行、不参与自动匹配、也不进 `extruder_map_table`。数据链路本身没问题：`patchGcodeLayout()` 完整搬移 CONFIG_BLOCK 到文件末尾，Moonraker 能解析全部 8 项元数据；server.js 命令构造（`SET_PRINT_EXTRUDER_MAP` 逐项下发）对任意长度 mapTable 天然支持。另有两个连带 bug：①自动匹配对 unused 槽也分配物理槽位，抢占 used 槽的最佳颜色匹配；②mapTable 把前 4 槽（含 unused）全部下发，`SET_PRINT_USED_EXTRUDERS` 据此推导，未使用的物理头也被标记为 used
-**解决方案**（v5.48.0）：webui.html 引入动态槽位计算——`gCount = max(元数据三数组长度)`，`mapRowIdx` 按实际使用筛选（有 `filament_used_mm` 数据时只收 used>0 的槽；无用量数据回退收全部有 type 的槽）；`filamentMap` 按 `k%4` 初始化（物理 4 槽写死不变，U1 为 4 头机）；渲染/自动匹配/`refreshMapStatus`/`doPrint` 全部遍历 `mapRowIdx`。修复后 8 槽用 4 色场景渲染恰好 4 行映射（只含实际用到的槽），`SET_PRINT_USED_EXTRUDERS` 只标记真实使用的物理头。注意：桌面原生对话框路径（dialog.js）不做颜色映射（走 Klipper 默认映射），>4 槽 gcode 请在 Device 标签 WebUI 确认框操作
+**Symptom**: When the BambuStudio project configures 8-color filament but the print actually uses colors 2/4/6/8, the filament mapping in the Device tab's print confirmation dialog only shows the first 4 rows (the gcode's first 4 slots); colors 6/8 (indices 5/7) can't be mapped nor manually changed — the colors of slots 4-7 are silently dropped
+**Root Cause**: webui.html `showPrintDialog`/`refreshMapStatus`/`doPrint` hardcode the gcode logical slot count to 4 in three places (`for i<4` / `filamentMap=[0,1,2,3]`), while BambuStudio metadata (`filament_type`/`filament_colour`/`filament_used_mm`, semicolon-separated) returns entries per project slot count (an 8-slot project returns 8 entries). Slots with index ≥4 don't get mapping rows rendered, don't participate in auto-matching, and don't enter `extruder_map_table`. The data pipeline itself is fine: `patchGcodeLayout()` fully moves the CONFIG_BLOCK to the end of the file, and Moonraker can parse all 8 metadata entries; server.js command construction (`SET_PRINT_EXTRUDER_MAP` sent item by item) natively supports mapTables of any length. Two additional related bugs: ①auto-matching also assigns physical slots to unused slots, stealing the best color match from used slots; ②mapTable sends all first-4 slots (including unused), and `SET_PRINT_USED_EXTRUDERS` derives from it, marking unused physical heads as used
+**Solution** (v5.48.0): webui.html introduces dynamic slot calculation — `gCount = max(three metadata array lengths)`, `mapRowIdx` filters by actual usage (when `filament_used_mm` data exists, only include slots with used>0; when no usage data, fall back to including all slots that have a type); `filamentMap` initializes with `k%4` (the 4 physical slots remain hardcoded; the U1 is a 4-head machine); rendering/auto-matching/`refreshMapStatus`/`doPrint` all iterate `mapRowIdx`. After the fix, the 8-slot-4-color scenario renders exactly 4 mapping rows (only containing actually used slots), and `SET_PRINT_USED_EXTRUDERS` only marks the physical heads truly in use. Note: the desktop native dialog path (dialog.js) doesn't do color mapping (uses Klipper default mapping); for >4-slot gcode, use the Device tab WebUI confirmation dialog

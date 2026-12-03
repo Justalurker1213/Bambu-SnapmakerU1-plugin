@@ -14,7 +14,7 @@ $topItems = @(
     "install.sh", "reinstall.sh", "uninstall.sh",
     "Snapmaker.json", "Snapmaker",
     "bridge", "bridge-node",
-    "README.md", "process.md", "traps.md", "LICENSE"
+    "README.md", "traps.md", "LICENSE"
 )
 # skip files never shipped inside bridge-node
 $skipNames = @("node_modules", "dist", ".git")

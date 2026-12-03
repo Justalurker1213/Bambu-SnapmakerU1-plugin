@@ -13,7 +13,7 @@ const { showPrintDialog, cancelActiveDialog } = require("./dialog");
 const { isLocalRequest } = require("./netUtils");
 const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable } = require("./security");
 const spoolman = require("./spoolman");
-const sliceAgent = require("./slice_agent");
+const gcodeConvert = require("./gcode_convert");
 
 const BRIDGE_VERSION = "5.48.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
@@ -56,7 +56,6 @@ const WEB_DIR = fs.existsSync(path.join(__dirname, "web", "webui.html"))
 // *.ts.net, *.local, *.lan and this machine's hostname are always allowed);
 // ["*"] turns the Host/cross-site guard off. spoolman: see spoolman.js.
 let printerConfig = { host: "", port: 80, apikey: "", mode: "webui", bind: "127.0.0.1", upstream: "", allowedHosts: [], spoolman: {} };
-let aiConfig = { provider: "", model: "", apiKey: "", customBaseUrl: "" };
 let pendingPrintFile = "";
 let camMonitorActive = false;
 let camMonitorLastCall = 0;
@@ -70,8 +69,8 @@ function loadConfig() {
       // and JSON.parse chokes on the leading \uFEFF (traps.md #152)
       const raw = fs.readFileSync(CONFIG_FILE, "utf-8").replace(/^\uFEFF/, "");
       const data = JSON.parse(raw);
+      delete data.aiConfig; // left over from the removed AI Lab (held an API key); dropped on next save
       printerConfig = { ...printerConfig, ...data };
-      if (data.aiConfig) aiConfig = { ...aiConfig, ...data.aiConfig };
     } catch (e) {
       log("ERROR", `Failed to load config: ${e.message}`);
     }
@@ -79,7 +78,7 @@ function loadConfig() {
 }
 
 function saveConfig() {
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify({ ...printerConfig, aiConfig }, null, 2), "utf-8");
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(printerConfig, null, 2), "utf-8");
 }
 
 // ── Upstream target (v5.46.0 cascade mode) ──
@@ -520,10 +519,10 @@ app.get("/fluidd/{*path}", (req, res) => {
 app.get(["/", "/webui.html"], (req, res) => {
   const { host, port, apikey, upstream } = req.query;
 
-  // 始终先加载当前配置，保证状态一致性
+  // Always reload the saved config first so this page reflects the current state
   loadConfig();
 
-  // 处理查询参数更新（upstream: 级联模式连另一台 Bridge；host: 直连打印机）
+  // Apply query-param updates (upstream: cascade to another Bridge; host: direct printer)
   if (upstream !== undefined && String(upstream).trim()) {
     printerConfig.upstream = String(upstream).trim().replace(/\/+$/, "");
     saveConfig();
@@ -550,22 +549,14 @@ app.get("/snapmaker.png", (req, res) => {
   res.status(404).send("Not found");
 });
 
-// AI Lab static assets
-app.get("/ailab.css", (req, res) => {
-  const p = path.join(WEB_DIR, "ailab.css");
-  if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: 'allow' });
-  res.status(404).end();
-});
-app.get("/ailab.js", (req, res) => {
-  const p = path.join(WEB_DIR, "ailab.js");
-  if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: 'allow' });
-  res.status(404).end();
-});
-app.get("/gcvt.js", (req, res) => {
-  const p = path.join(WEB_DIR, "gcvt.js");
-  if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: 'allow' });
-  res.status(404).end();
-});
+// G-code Convert panel assets
+for (const asset of ["gcvt.js", "gcvt.css"]) {
+  app.get(`/${asset}`, (req, res) => {
+    const p = path.join(WEB_DIR, asset);
+    if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: "allow" });
+    res.status(404).end();
+  });
+}
 
 app.get("/api/bridge/config", (req, res) => {
   res.json({
@@ -915,26 +906,6 @@ app.get("/api/bridge/open_external.js", async (req, res) => {
   } else {
     log("INFO", `Opened external URL: ${url}`);
     res.send(`${cb}(${JSON.stringify({ success: true })});`);
-  }
-});
-
-// 打开本地文件夹
-app.get("/api/ai/open_folder.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  const target = req.query.target; // workspace | gcode | stl
-  let dir;
-  switch (target) {
-    case "gcode": dir = sliceAgent.GCODE_DIR(); break;
-    case "stl": dir = sliceAgent.STL_DIR(); break;
-    default: dir = sliceAgent.WORKSPACE_DIR(); break;
-  }
-  const err = await openPathExternally(dir);
-  res.type("application/javascript");
-  // Windows explorer always returns non-zero even on success — treat as success on Windows
-  if (err && process.platform !== "win32") {
-    res.send(`${cb}(${JSON.stringify({ error: err.message })});`);
-  } else {
-    res.send(`${cb}(${JSON.stringify({ success: true, path: dir })});`);
   }
 });
 
@@ -1424,443 +1395,139 @@ app.post("/api/bridge/spoolman/clear_job", (req, res) => {
   res.json(spoolTracker.status());
 });
 
-// ─── AI Lab Endpoints ───
-function aiErrMsg(e) { return e.message || (e.cause && (e.cause.message || e.cause.code || String(e.cause))) || String(e); }
+// ─── G-code Convert Endpoints (BambuStudio → OrcaSlicer layout, gcode_convert.js) ───
+// JSONP (.js) endpoints are reached through the WebUI's bridgeGET helper.
+function errMsg(e) { return e.message || (e.cause && (e.cause.message || e.cause.code || String(e.cause))) || String(e); }
 
-app.get("/api/ai/config.js", (req, res) => {
-  const cb = req.query.cb || "callback";
-  const ws = sliceAgent.loadWorkspace();
-
-  // 从 soul.md 提取身份信息
-  const soulMd = ws["soul.md"] || "";
-  const nameMatch = soulMd.match(/\*\*名称\*\*:\s*(.+)/);
-  const roleMatch = soulMd.match(/\*\*角色\*\*:\s*(.+)/);
-  const goalMatch = soulMd.match(/研究.*?—\s*(.+)/);
-
-  // 从 skills/ 目录提取技能列表
-  const skills = ws.skills ? Object.entries(ws.skills).map(([f, content]) => {
-    const nameMatch = content.match(/##\s*\w+\s*—\s*(.+)/);
-    const idMatch = f.replace(".md", "");
-    return {
-      id: idMatch,
-      name: nameMatch ? nameMatch[1].trim() : idMatch,
-      desc: content.split("\n").find(l => l.startsWith("### 描述"))?.replace("### 描述", "").trim() || "",
-      status: "active",
-    };
-  }) : [];
-
-  // 从 tools/ 目录提取工具列表
-  const tools = ws.tools ? Object.entries(ws.tools).map(([f, content]) => {
-    const nameMatch = content.match(/#\s+.+—\s*(.+)/);
-    const idMatch = f.replace(".md", "");
-    return {
-      id: idMatch,
-      name: nameMatch ? nameMatch[1].trim() : idMatch,
-      desc: content.split("\n").find(l => l.startsWith("## 描述"))?.replace("## 描述", "").trim() || "",
-      status: "active",
-    };
-  }) : [];
-
-  // 从 memory.md 提取统计
-  const memoryMd = ws["memory.md"] || "";
-  const experienceCount = (memoryMd.match(/### \[/g) || []).length;
-  const knownIssues = [];
-  const issueRegex = /### #(\d+)\s+(.+)/g;
-  let issueMatch;
-  while ((issueMatch = issueRegex.exec(memoryMd)) !== null) {
-    knownIssues.push({ id: parseInt(issueMatch[1]), title: issueMatch[2].trim() });
-  }
-
+function sendJsonp(req, res, obj) {
   res.type("application/javascript");
-  res.send(`${cb}(${JSON.stringify({
-    aiConfig: { provider: aiConfig.provider, model: aiConfig.model, customBaseUrl: aiConfig.customBaseUrl, hasKey: !!aiConfig.apiKey },
-    providers: Object.fromEntries(Object.entries(sliceAgent.AI_PROVIDERS).map(([k, v]) => [k, { name: v.name, defaultModel: v.defaultModel, availableModels: v.availableModels, isLocal: !!v.isLocal, isCustom: !!v.isCustom }])),
-    cliAvailable: sliceAgent.VOXELFLOW_BIN !== "voxelflow" || require("child_process").spawnSync("voxelflow", ["--version"], { timeout: 3000 }).status === 0,
-    cliBinary: sliceAgent.VOXELFLOW_BIN,
-    workspace: {
-      soul: {
-        name: nameMatch ? nameMatch[1].trim() : "VoxelFlow AI",
-        version: "1.0",
-        role: roleMatch ? roleMatch[1].trim() : "FDM 3D打印 AI切片引擎",
-        goal: goalMatch ? goalMatch[1].trim() : "研究LLM辅助切片可行性",
-      },
-      knowledge: ws["knowledge.md"] ? { sections: (ws["knowledge.md"].match(/^## \d+\. .+$/gm) || []).map(s => s.replace(/^## \d+\. /, "")) } : [],
-      skills,
-      tools,
-      memory: {
-        description: "项目上下文 + 切片经验 + 用户偏好 + 已知问题",
-        experienceCount,
-        knownIssues,
-      },
-    },
-  })});`);
-});
+  res.send(`${req.query.cb || "callback"}(${JSON.stringify(obj)});`);
+}
 
-app.get("/api/ai/save_config.js", (req, res) => {
-  const cb = req.query.cb || "callback";
-  if (req.query.provider) aiConfig.provider = req.query.provider;
-  if (req.query.model) aiConfig.model = req.query.model;
-  if (req.query.apiKey) aiConfig.apiKey = req.query.apiKey;
-  if (req.query.customBaseUrl) aiConfig.customBaseUrl = req.query.customBaseUrl;
-  saveConfig();
-  log("INFO", `AI config saved: provider=${aiConfig.provider} model=${aiConfig.model}`);
-  res.type("application/javascript");
-  res.send(`${cb}(${JSON.stringify({ ok: true })});`);
-});
-
-// POST version — API Key in body, not URL
-app.post("/api/ai/save_config", express.json(), (req, res) => {
-  const body = req.body || {};
-  if (body.provider) aiConfig.provider = body.provider;
-  if (body.model) aiConfig.model = body.model;
-  if (body.apiKey) aiConfig.apiKey = body.apiKey;
-  if (body.customBaseUrl) aiConfig.customBaseUrl = body.customBaseUrl;
-  saveConfig();
-  log("INFO", `AI config saved: provider=${aiConfig.provider} model=${aiConfig.model}`);
-  res.json({ ok: true });
-});
-
-app.get("/api/ai/test_connection.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
+app.get("/api/gcode/list.js", (req, res) => {
   try {
-    const testConfig = {
-      provider: req.query.provider || aiConfig.provider,
-      model: req.query.model || aiConfig.model,
-      apiKey: req.query.apiKey || aiConfig.apiKey,
-      customBaseUrl: req.query.customBaseUrl || aiConfig.customBaseUrl,
-    };
-    const result = await sliceAgent.testAiConnection(testConfig);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify(result)});`);
+    sendJsonp(req, res, { ok: true, files: gcodeConvert.listGcodeFiles() });
   } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
   }
 });
 
-// POST version — API Key in body, not URL
-app.post("/api/ai/test_connection", express.json(), async (req, res) => {
-  try {
-    const body = req.body || {};
-    const testConfig = {
-      provider: body.provider || aiConfig.provider,
-      model: body.model || aiConfig.model,
-      apiKey: body.apiKey || aiConfig.apiKey,
-      customBaseUrl: body.customBaseUrl || aiConfig.customBaseUrl,
-    };
-    const result = await sliceAgent.testAiConnection(testConfig);
-    res.json(result);
-  } catch (e) {
-    res.json({ ok: false, error: aiErrMsg(e) });
-  }
-});
-
-app.get("/api/ai/download/:name", (req, res) => {
-  const gcodeName = req.params.name;
-  const gcodePath = sliceAgent.getGcodePath(gcodeName);
-  if (!gcodePath) return res.status(404).json({ error: "G-code not found" });
-  res.download(gcodePath, gcodeName);
-});
-
-app.get("/api/ai/read_gcode.js", (req, res) => {
-  const cb = req.query.cb || "callback";
+app.get("/api/gcode/read.js", (req, res) => {
   try {
     const gcodeName = req.query.gcode_name;
     if (!gcodeName) throw new Error("gcode_name parameter required");
-    const gcodePath = sliceAgent.getGcodePath(gcodeName);
+    const gcodePath = gcodeConvert.getGcodePath(gcodeName);
     if (!gcodePath) throw new Error("G-code not found: " + gcodeName);
-    const maxLines = parseInt(req.query.max_lines) || 500;
-    const content = fs.readFileSync(gcodePath, "utf-8");
-    const lines = content.split("\n");
-    const totalLines = lines.length;
-    const shown = lines.slice(0, maxLines).join("\n");
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, total_lines: totalLines, shown_lines: Math.min(maxLines, totalLines), content: shown })});`);
+    const maxLines = Math.min(parseInt(req.query.max_lines, 10) || 500, 5000);
+    const lines = fs.readFileSync(gcodePath, "utf-8").split("\n");
+    sendJsonp(req, res, { ok: true, total_lines: lines.length, shown_lines: Math.min(maxLines, lines.length), content: lines.slice(0, maxLines).join("\n") });
   } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
   }
 });
 
-app.get("/api/ai/upload_to_printer.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    if (!hasUpstreamTarget()) throw new Error("No printer configured");
-    const gcodeName = req.query.gcode_name;
-    const gcodePath = sliceAgent.getGcodePath(gcodeName);
-    if (!gcodePath) throw new Error("G-code not found: " + gcodeName);
-    const fileContent = fs.readFileSync(gcodePath);
-    const FD = require("form-data");
-    const formData = new FD();
-    formData.append("file", fileContent, { filename: gcodeName });
-    // No timeout for uploads: file size × network speed is uncontrollable (traps.md #148).
-    const uploadUrl2 = `${getBaseUrl()}/server/files/upload`;
-    const uploadResp = await fetch(uploadUrl2, {
-      method: "POST",
-      headers: { ...moonrakerHeaders(), ...formData.getHeaders() },
-      body: formData,
-      agent: agentFor(uploadUrl2),
-    });
-    const respData = await uploadResp.json();
-    if (uploadResp.status === 200 || uploadResp.status === 201) {
-      const uploadedPath = respData?.result?.item?.path || gcodeName;
-      log("INFO", `AI Lab: gcode uploaded to printer: ${uploadedPath}`);
-      res.type("application/javascript");
-      res.send(`${cb}(${JSON.stringify({ ok: true, path: uploadedPath })});`);
-    } else {
-      throw new Error(`Upload failed: ${uploadResp.status} ${JSON.stringify(respData)}`);
-    }
-  } catch (e) {
-    log("ERROR", `AI Lab upload_to_printer error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-app.get("/api/ai/list_gcode.js", (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const files = sliceAgent.listGcodeFiles();
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, files })});`);
-  } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-app.get("/api/ai/download_gcode", (req, res) => {
-  try {
-    const gcodeName = req.query.gcode_name;
-    if (!gcodeName) return res.status(400).json({ ok: false, error: "gcode_name required" });
-    const gcodePath = sliceAgent.getGcodePath(gcodeName);
-    if (!gcodePath || !fs.existsSync(gcodePath)) return res.status(404).json({ ok: false, error: "File not found" });
-    res.download(gcodePath, gcodeName);
-  } catch (e) {
-    res.status(500).json({ ok: false, error: aiErrMsg(e) });
-  }
-});
-
-app.get("/api/ai/optimize_gcode.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const gcodeName = req.query.gcode_name;
-    if (!gcodeName) throw new Error("gcode_name parameter required");
-    const result = await sliceAgent.optimizeGcode(gcodeName, aiConfig);
-    log("INFO", `AI Lab: gcode optimized: ${gcodeName} patches=${result.patches_applied || 0}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, ...result })});`);
-  } catch (e) {
-    log("ERROR", `AI Lab optimize_gcode error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-app.get("/api/ai/convert_gcode.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const gcodeName = req.query.gcode_name;
-    if (!gcodeName) throw new Error("gcode_name parameter required");
-    const result = sliceAgent.convertGcode(gcodeName);
-    log("INFO", `AI Lab: gcode converted: ${gcodeName} → ${result.converted_gcode_name}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, ...result })});`);
-  } catch (e) {
-    log("ERROR", `AI Lab convert_gcode error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-// ─── 流式打印问答（JSONP 轮询模式） ───
-app.get("/api/ai/qa_stream_start.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const question = req.query.question;
-    if (!question) throw new Error("question parameter required");
-    const context = req.query.context || "";
-    const streamId = await sliceAgent.printQAStream(question, context, aiConfig);
-    log("INFO", `AI Lab: stream QA started: ${streamId}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, streamId })});`);
-  } catch (e) {
-    log("ERROR", `AI Lab qa_stream_start error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-app.get("/api/ai/qa_stream_poll.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const streamId = req.query.stream_id;
-    if (!streamId) throw new Error("stream_id parameter required");
-    const result = sliceAgent.pollQAStream(streamId);
-    if (result.done && result.error) {
-      // 流出错，清理
-      sliceAgent.cleanupQAStream(streamId);
-    } else if (result.done && !result.error) {
-      // 流完成，延迟清理（确保最后一个 poll 能取到数据）
-      setTimeout(() => sliceAgent.cleanupQAStream(streamId), 5000);
-    }
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify(result)});`);
-  } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-// Upload G-code file for optimization
-app.post("/api/ai/upload_gcode", async (req, res) => {
+app.post("/api/gcode/upload", async (req, res) => {
+  let file;
   try {
     const formidable = require("formidable");
     const form = new formidable.IncomingForm({ maxFileSize: 500 * 1024 * 1024 });
-    const [fields, files] = await new Promise((resolve, reject) => {
-      form.parse(req, (err, fields, files) => {
-        if (err) reject(err);
-        else resolve([fields, files]);
-      });
-    });
-    const file = files.gcode?.[0] || files.file?.[0];
+    const [, files] = await form.parse(req);
+    file = files.gcode?.[0] || files.file?.[0];
     if (!file) return res.status(400).json({ error: "no_file" });
-    const buffer = fs.readFileSync(file.filepath);
-    const gcodeName = sliceAgent.saveGcodeFile(file.originalFilename, buffer);
-    log("INFO", `AI Lab: gcode uploaded for optimization: ${gcodeName}`);
-    try { fs.unlinkSync(file.filepath); } catch (_) {}
+    const gcodeName = gcodeConvert.saveGcodeFile(file.originalFilename, fs.readFileSync(file.filepath));
+    log("INFO", `G-code convert: uploaded ${gcodeName}`);
     res.json({ ok: true, gcode_name: gcodeName });
   } catch (e) {
-    log("ERROR", `AI Lab upload_gcode error: ${aiErrMsg(e)}`);
-    res.status(500).json({ error: aiErrMsg(e) });
+    log("ERROR", `G-code convert upload error: ${errMsg(e)}`);
+    res.status(500).json({ error: errMsg(e) });
+  } finally {
+    if (file) try { fs.unlinkSync(file.filepath); } catch (_) {}
   }
 });
 
-// List G-code files from printer (Moonraker)
-app.get("/api/ai/list_printer_gcode.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
+app.get("/api/gcode/convert.js", (req, res) => {
   try {
-    if (!hasUpstreamTarget()) {
-      res.type("application/javascript");
-      res.send(`${cb}(${JSON.stringify({ ok: false, error: "No printer configured" })});`);
-      return;
-    }
-    const resp = await fetchWithTimeout(`${getBaseUrl()}/server/files/list?root=gcodes`, {
-      headers: moonrakerHeaders(),
-    });
-    const data = await resp.json();
-    const items = (data.result || []).filter(f => f.path?.match(/\.gcode$/i));
-    const files = items.map(f => ({
-      name: f.path.replace(/^.*\//, ""),
-      path: f.path,
-      size: f.size ? (f.size / 1024).toFixed(1) + "KB" : "?",
-    }));
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, files })});`);
+    const gcodeName = req.query.gcode_name;
+    if (!gcodeName) throw new Error("gcode_name parameter required");
+    const result = gcodeConvert.convertGcode(gcodeName);
+    log("INFO", `G-code converted: ${gcodeName} → ${result.converted_gcode_name}`);
+    sendJsonp(req, res, { ok: true, ...result });
   } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
+    log("ERROR", `G-code convert error: ${errMsg(e)}`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
   }
 });
 
-// Check G-code format (BambuStudio vs OrcaSlicer) by reading first 32KB from printer
-app.get("/api/ai/check_gcode_format.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
+app.get("/api/gcode/download", (req, res) => {
+  const gcodeName = req.query.gcode_name;
+  if (!gcodeName) return res.status(400).json({ ok: false, error: "gcode_name required" });
+  const gcodePath = gcodeConvert.getGcodePath(gcodeName);
+  if (!gcodePath) return res.status(404).json({ ok: false, error: "File not found" });
+  res.download(gcodePath, gcodeName);
+});
+
+app.get("/api/gcode/upload_to_printer.js", async (req, res) => {
+  try {
+    if (!hasUpstreamTarget()) throw new Error("No printer configured");
+    const gcodeName = req.query.gcode_name;
+    const gcodePath = gcodeConvert.getGcodePath(gcodeName);
+    if (!gcodePath) throw new Error("G-code not found: " + gcodeName);
+    const FD = require("form-data");
+    const formData = new FD();
+    formData.append("file", fs.readFileSync(gcodePath), { filename: gcodeName });
+    // No timeout for uploads: file size × network speed is uncontrollable (traps.md #148).
+    const uploadUrl = `${getBaseUrl()}/server/files/upload`;
+    const uploadResp = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { ...moonrakerHeaders(), ...formData.getHeaders() },
+      body: formData,
+      agent: agentFor(uploadUrl),
+    });
+    const respData = await uploadResp.json();
+    if (uploadResp.status !== 200 && uploadResp.status !== 201) {
+      throw new Error(`Upload failed: ${uploadResp.status} ${JSON.stringify(respData)}`);
+    }
+    const uploadedPath = respData?.result?.item?.path || gcodeName;
+    log("INFO", `G-code convert: uploaded to printer: ${uploadedPath}`);
+    sendJsonp(req, res, { ok: true, path: uploadedPath });
+  } catch (e) {
+    log("ERROR", `G-code upload_to_printer error: ${errMsg(e)}`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
+  }
+});
+
+app.get("/api/gcode/open_folder.js", async (req, res) => {
+  const gcodeDir = gcodeConvert.GCODE_DIR();
+  fs.mkdirSync(gcodeDir, { recursive: true });
+  const err = await openPathExternally(gcodeDir);
+  // Windows explorer returns a non-zero exit code even on success
+  if (err && process.platform !== "win32") {
+    log("WARN", `open_folder failed: ${err.message}`);
+    return sendJsonp(req, res, { ok: false, error: err.message });
+  }
+  sendJsonp(req, res, { ok: true, path: gcodeDir });
+});
+
+// Detect BambuStudio vs OrcaSlicer format of a file on the printer from its first 32 KB.
+app.get("/api/gcode/check_format.js", async (req, res) => {
   try {
     const filePath = req.query.path;
     if (!filePath) throw new Error("path parameter required");
     if (!hasUpstreamTarget()) throw new Error("No printer configured");
     const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    // Range request: only download first 32KB for format detection
-    const rangeUrl = `${getBaseUrl()}/server/files/gcodes/${encodedPath}`;
-    const resp = await fetch(rangeUrl, {
-      headers: { ...moonrakerHeaders(), Range: "bytes=0-32767" },
-      agent: agentFor(rangeUrl),
-    });
-    if (!resp.ok && resp.status !== 206) throw new Error(`Moonraker download failed: ${resp.status}`);
-    const buf = Buffer.from(await resp.arrayBuffer());
-    const head = buf.toString("utf-8");
-    // Detect format by layer marker (traps.md #116)
+    const r = await moonrakerFetch(`/server/files/gcodes/${encodedPath}`, { headers: { Range: "bytes=0-32767" } });
+    if (!r.ok && r.status !== 206) throw new Error(`Moonraker download failed: ${r.status}`);
+    const head = Buffer.from(await r.arrayBuffer()).toString("utf-8");
     let format = "unknown";
     if (head.includes("; FEATURE:")) format = "bambu";
     else if (head.includes(";TYPE:")) format = "orca";
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, format })});`);
+    sendJsonp(req, res, { ok: true, format });
   } catch (e) {
-    log("ERROR", `check_gcode_format error: ${e.message}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
+    log("ERROR", `check_format error: ${e.message}`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
   }
 });
 
-// Fetch G-code from printer for optimization
-// Download progress tracker
-let fetchProgress = { active: false, bytesReceived: 0, bytesTotal: 0, status: "idle", error: null, gcodeName: null };
-
-app.get("/api/ai/fetch_printer_gcode_progress.js", (req, res) => {
-  const cb = req.query.cb || "callback";
-  res.type("application/javascript");
-  res.send(`${cb}(${JSON.stringify({ ok: true, ...fetchProgress })});`);
-});
-
-app.get("/api/ai/fetch_printer_gcode.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const filePath = req.query.path;
-    if (!filePath) throw new Error("path parameter required");
-    if (!hasUpstreamTarget()) throw new Error("No printer configured");
-    // Download from Moonraker — encode path segments for URLs with spaces/CJK
-    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    // No timeout for downloads: G-code files can be large, download time is uncontrollable.
-    const dlUrl = `${getBaseUrl()}/server/files/gcodes/${encodedPath}`;
-    const resp = await fetch(dlUrl, {
-      headers: moonrakerHeaders(),
-      agent: agentFor(dlUrl),
-    });
-    if (!resp.ok) throw new Error(`Moonraker download failed: ${resp.status} ${await resp.text().catch(()=>"")}`);
-
-    const contentLength = parseInt(resp.headers.get("content-length") || "0");
-    fetchProgress = { active: true, bytesReceived: 0, bytesTotal: contentLength, status: "downloading", error: null, gcodeName: null };
-
-    // Download with progress — use arrayBuffer() (compatible with all Node.js versions)
-    const arrayBuf = await resp.arrayBuffer();
-    const buffer = Buffer.from(arrayBuf);
-    const received = buffer.length;
-    fetchProgress.bytesReceived = received;
-    fetchProgress.bytesTotal = contentLength || received;
-
-    const fileName = filePath.replace(/^.*\//, "");
-    const gcodeName = sliceAgent.saveGcodeFile(fileName, buffer);
-    fetchProgress = { active: false, bytesReceived: received, bytesTotal: contentLength || received, status: "done", error: null, gcodeName };
-    log("INFO", `AI Lab: fetched printer gcode: ${filePath} → ${gcodeName} (${(received/1024).toFixed(1)}KB)`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, gcode_name: gcodeName })});`);
-  } catch (e) {
-    fetchProgress = { active: false, bytesReceived: 0, bytesTotal: 0, status: "error", error: aiErrMsg(e), gcodeName: null };
-    log("ERROR", `AI Lab fetch_printer_gcode error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-// Open gcode folder in system file explorer
-app.get("/api/ai/open_gcode_folder.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  const gcodeDir = (sliceAgent.GCODE_DIR && sliceAgent.GCODE_DIR()) || path.join(APPDATA_DIR, "ai-lab", "gcode");
-  // Ensure directory exists
-  if (!fs.existsSync(gcodeDir)) fs.mkdirSync(gcodeDir, { recursive: true });
-  const err = await openPathExternally(gcodeDir);
-  res.type("application/javascript");
-  // Windows explorer always returns exit code 1 even on success — treat as success if directory exists
-  if (err && process.platform !== "win32") {
-    log("WARN", `open_gcode_folder failed: ${err.message}`);
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: err.message })});`);
-  } else {
-    res.send(`${cb}(${JSON.stringify({ ok: true, path: gcodeDir })});`);
-  }
-});
-
-// ─── End AI Lab Endpoints ───
 
 app.post("/api/files/local", handleUploadWithConfirm);
 
@@ -2045,9 +1712,9 @@ function handleWsConnection(ws) {
 wss.on("connection", handleWsConnection);
 
 loadConfig();
-sliceAgent.setAppDataDir(path.join(APPDATA_DIR, "ai-lab"));
-sliceAgent.setRawPathCache(new Map());
-sliceAgent.setLogFn(log);
+// Existing installs keep their converted files in the old ai-lab/gcode folder.
+gcodeConvert.setDataDir(path.join(APPDATA_DIR, "ai-lab"));
+gcodeConvert.setLogFn(log);
 if (spoolTracker.config().enabled) {
   spoolTracker.start();
   log("INFO", `Spoolman tracking enabled → ${spoolTracker.config().url}`);

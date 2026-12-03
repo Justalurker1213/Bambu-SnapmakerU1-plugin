@@ -58,9 +58,9 @@ describe("isCrossSiteRequest — CSRF guard", () => {
 });
 
 describe("isSafeGcodeFilename", () => {
-  it("accepts normal and CJK names with spaces", () => {
+  it("accepts normal and non-ASCII names with spaces", () => {
     assert.equal(isSafeGcodeFilename("Benchy 0.20mm PLA.gcode"), true);
-    assert.equal(isSafeGcodeFilename("subdir/测试模型.gcode"), true);
+    assert.equal(isSafeGcodeFilename("subdir/modèle Ü.gcode"), true);
   });
   it("rejects quote, newline and comment characters", () => {
     assert.equal(isSafeGcodeFilename('a" BED_LEVEL=0.gcode'), false);

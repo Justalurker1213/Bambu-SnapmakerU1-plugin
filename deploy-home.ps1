@@ -14,7 +14,7 @@ Write-Host "== Deploy home Bridge ==" -ForegroundColor Cyan
 Write-Host "Target: $dst"
 
 # 0. Sanity checks
-$bridgeFiles = @("server.js","netUtils.js","security.js","spoolman.js","dialog.js","aiClient.js","slice_agent.js","package.json","watchdog.ps1")
+$bridgeFiles = @("server.js","netUtils.js","security.js","spoolman.js","dialog.js","gcode_convert.js","package.json","watchdog.ps1")
 foreach ($f in $bridgeFiles) {
     if (-not (Test-Path (Join-Path $srcBn $f))) { throw "Missing source: $srcBn\$f" }
 }

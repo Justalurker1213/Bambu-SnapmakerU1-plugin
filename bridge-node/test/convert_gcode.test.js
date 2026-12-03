@@ -4,7 +4,7 @@
  */
 const { describe, it } = require("node:test");
 const assert = require("node:assert/strict");
-const { convertGcodeContent } = require("../slice_agent");
+const { convertGcodeContent } = require("../gcode_convert");
 
 // Minimal BambuStudio G-code fixture for conversion tests
 function makeBambuGcode(opts = {}) {
@@ -61,7 +61,7 @@ describe("convertGcodeContent — format detection", () => {
     const content = "; HEADER_BLOCK_START\n; HEADER_BLOCK_END\n; EXECUTABLE_BLOCK_START\n;TYPE:Outer Wall\n; EXECUTABLE_BLOCK_END\n";
     assert.throws(
       () => convertGcodeContent(content),
-      /已是 OrcaSlicer 格式/
+      /already in OrcaSlicer format/
     );
   });
 
@@ -69,7 +69,7 @@ describe("convertGcodeContent — format detection", () => {
     const content = "; HEADER_BLOCK_START\n; HEADER_BLOCK_END\n; EXECUTABLE_BLOCK_START\nPRINT_START\n; EXECUTABLE_BLOCK_END\nG1 X10 Y10\n";
     assert.throws(
       () => convertGcodeContent(content),
-      /无法识别格式/
+      /could not be recognized/
     );
   });
 });

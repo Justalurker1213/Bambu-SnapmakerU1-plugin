@@ -1,8 +1,8 @@
 /* ============================================================
-   AI Lab Styles — G-code Optimization + Print QA Assistant
+   G-code Convert panel styles (shared ai-* class names kept from the former AI Lab)
    ============================================================ */
 
-/* --- AI Lab Layout --- */
+/* --- Panel layout --- */
 #ailab-content{display:none;width:100%;height:100%;overflow:hidden;background:var(--bg);flex-direction:column}
 .ai-opt-tab{background:none;border:none;border-bottom:2px solid transparent;padding:6px 12px;font-size:12px;color:var(--text3);cursor:pointer;transition:all .15s}
 .ai-opt-tab:hover{color:var(--text)}
