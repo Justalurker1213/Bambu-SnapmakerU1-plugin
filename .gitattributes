@@ -2,3 +2,5 @@
 * text=auto
 # Shell scripts must stay LF (bash breaks on CRLF, traps.md #160)
 *.sh text eol=lf
+# Batch files need CRLF on Windows (also in GitHub ZIP downloads)
+*.bat text eol=crlf

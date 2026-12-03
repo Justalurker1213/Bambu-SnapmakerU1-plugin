@@ -160,7 +160,7 @@ if (-not (Test-Path $bridgeSrc)) {
         $nodeVersion = & $nodePath --version 2>&1
         Write-Host "  Node.js version: $nodeVersion" -ForegroundColor Green
 
-        Install-NpmDependencies -BridgeDir $bridgeDst -NodePath $nodePath
+        $npmOk = Install-NpmDependencies -BridgeDir $bridgeDst -NodePath $nodePath
 
         $vbsPath = New-BridgeVbsLauncher -NodePath $nodePath -BridgeDir $bridgeDst
         New-BridgeStartupShortcut -VbsPath $vbsPath -BridgeDir $bridgeDst -Updated
@@ -174,7 +174,7 @@ $vendorOk = Test-Path "$bambuDir\resources\profiles\Snapmaker.json"
 $u1Ok = Test-Path "$bambuDir\resources\profiles\Snapmaker\machine\Snapmaker U1.json"
 $processOk = Test-Path "$bambuDir\resources\profiles\Snapmaker\process\0.20 Standard @Snapmaker U1.json"
 $filamentOk = Test-Path "$bambuDir\resources\profiles\Snapmaker\filament\Snapmaker PLA Basic @U1.json"
-$bridgeOk = Test-Path "$bambuDir\bridge\server.js"
+$bridgeOk = (Test-Path "$bambuDir\bridge\server.js") -and (Test-Path "$bambuDir\bridge\node_modules\express")
 
 if ($vendorOk -and $u1Ok -and $processOk -and $filamentOk) {
     Write-Host "  Profile verification passed!" -ForegroundColor Green
