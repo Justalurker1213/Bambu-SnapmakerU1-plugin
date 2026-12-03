@@ -24,7 +24,7 @@ Add-Type -AssemblyName System.Drawing
 $pkgDir = $PSScriptRoot
 Import-Module "$pkgDir\install-common.psm1"
 Set-InstallerUnattended -AllowNodeDownload $true   # never block on console prompts
-$Version = "5.48.0"
+$Version = "5.49.0"
 
 # ---- State ----------------------------------------------------------------------
 $state = @{

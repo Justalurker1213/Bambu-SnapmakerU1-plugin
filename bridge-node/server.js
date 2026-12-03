@@ -15,7 +15,7 @@ const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable
 const spoolman = require("./spoolman");
 const gcodeConvert = require("./gcode_convert");
 
-const BRIDGE_VERSION = "5.48.0";
+const BRIDGE_VERSION = "5.49.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;
@@ -839,7 +839,7 @@ app.get("/api/bridge/cancel_pending.js", (req, res) => {
 app.get("/api/bridge/check_update.js", async (req, res) => {
   const cb = req.query.cb || "callback";
   try {
-    const r = await fetchWithTimeout("https://api.github.com/repos/VitasGuo/BambuStudio-SnapmakerU1-Compat/releases/latest", {
+    const r = await fetchWithTimeout("https://api.github.com/repos/Justalurker1213/Bambu-SnapmakerU1-plugin/releases/latest", {
       headers: { "User-Agent": "BambuStudio-Bridge" },
     }, 8000);
     if (!r.ok) throw new Error(`GitHub API ${r.status}`);
