@@ -11,7 +11,9 @@ const fetch = require("node-fetch");
 const compression = require("compression");
 const { showPrintDialog, cancelActiveDialog } = require("./dialog");
 const { isLocalRequest } = require("./netUtils");
-const sliceAgent = require("./slice_agent");
+const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable } = require("./security");
+const spoolman = require("./spoolman");
+const gcodeConvert = require("./gcode_convert");
 
 const BRIDGE_VERSION = "5.48.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
@@ -50,8 +52,10 @@ const WEB_DIR = fs.existsSync(path.join(__dirname, "web", "webui.html"))
   ? path.join(__dirname, "web")
   : path.join(PROJECT_DIR, "bridge", "web");
 
-let printerConfig = { host: "", port: 80, apikey: "", mode: "webui", bind: "127.0.0.1", upstream: "" };
-let aiConfig = { provider: "", model: "", apiKey: "", customBaseUrl: "" };
+// allowedHosts: extra Host names the Bridge may be addressed by (IPs, localhost,
+// *.ts.net, *.local, *.lan and this machine's hostname are always allowed);
+// ["*"] turns the Host/cross-site guard off. spoolman: see spoolman.js.
+let printerConfig = { host: "", port: 80, apikey: "", mode: "webui", bind: "127.0.0.1", upstream: "", allowedHosts: [], spoolman: {} };
 let pendingPrintFile = "";
 let camMonitorActive = false;
 let camMonitorLastCall = 0;
@@ -65,8 +69,8 @@ function loadConfig() {
       // and JSON.parse chokes on the leading \uFEFF (traps.md #152)
       const raw = fs.readFileSync(CONFIG_FILE, "utf-8").replace(/^\uFEFF/, "");
       const data = JSON.parse(raw);
+      delete data.aiConfig; // left over from the removed AI Lab (held an API key); dropped on next save
       printerConfig = { ...printerConfig, ...data };
-      if (data.aiConfig) aiConfig = { ...aiConfig, ...data.aiConfig };
     } catch (e) {
       log("ERROR", `Failed to load config: ${e.message}`);
     }
@@ -74,7 +78,7 @@ function loadConfig() {
 }
 
 function saveConfig() {
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify({ ...printerConfig, aiConfig }, null, 2), "utf-8");
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(printerConfig, null, 2), "utf-8");
 }
 
 // ── Upstream target (v5.46.0 cascade mode) ──
@@ -210,14 +214,46 @@ async function getTailscaleInfo() {
   return info;
 }
 
-const logStream = fs.createWriteStream(LOG_FILE, { flags: "a", encoding: "utf-8" });
+// Every request is logged, so bridge.log grows without bound on a machine that
+// stays up for weeks. Rotate at 10 MB, keeping one previous file (bridge.log.1).
+const LOG_MAX_BYTES = 10 * 1024 * 1024;
+let logBytes = 0;
+function openLogStream() {
+  try {
+    if (fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > LOG_MAX_BYTES) {
+      try { fs.rmSync(`${LOG_FILE}.1`, { force: true }); } catch (_) {}
+      fs.renameSync(LOG_FILE, `${LOG_FILE}.1`);
+    }
+    logBytes = fs.existsSync(LOG_FILE) ? fs.statSync(LOG_FILE).size : 0;
+  } catch (_) {
+    logBytes = 0; // rename failed (file locked on Windows) — retry after another 10 MB
+  }
+  return fs.createWriteStream(LOG_FILE, { flags: "a", encoding: "utf-8" });
+}
+let logStream = openLogStream();
+let logRotating = false;
+const logPending = [];
 const debugLog = [];
 const DEBUG_LOG_MAX = 2000;
 
 function log(level, msg) {
   const ts = new Date().toISOString().replace("T", " ").replace("Z", "");
   const line = `${ts} [${level}] bridge: ${msg}`;
-  logStream.write(line + "\n");
+  if (logRotating) {
+    logPending.push(line);
+  } else {
+    logStream.write(line + "\n");
+    logBytes += Buffer.byteLength(line) + 1;
+    if (logBytes > LOG_MAX_BYTES) {
+      // Close first, then rename — Windows cannot rename a file that is open.
+      logRotating = true;
+      logStream.end(() => {
+        logStream = openLogStream();
+        logRotating = false;
+        for (const l of logPending.splice(0)) logStream.write(l + "\n");
+      });
+    }
+  }
   debugLog.push(line);
   if (debugLog.length > DEBUG_LOG_MAX) debugLog.splice(0, debugLog.length - DEBUG_LOG_MAX);
   if (level === "ERROR") console.error(line);
@@ -264,6 +300,24 @@ async function moonrakerFetch(urlPath, options = {}) {
   return resp;
 }
 
+// ── Spoolman filament tracking (see spoolman.js) ──
+const spoolTracker = new spoolman.SpoolmanTracker({
+  getConfig: () => {
+    if (!printerConfig.spoolman || typeof printerConfig.spoolman !== "object") printerConfig.spoolman = {};
+    return printerConfig.spoolman;
+  },
+  saveConfig: () => saveConfig(),
+  stateFile: path.join(APPDATA_DIR, "spoolman_state.json"),
+  moonrakerFetch: (urlPath, options = {}, timeoutMs) => {
+    const baseUrl = getBaseUrl();
+    if (!baseUrl) return Promise.reject(new Error("No printer configured"));
+    const headers = { ...moonrakerHeaders(), ...(options.headers || {}) };
+    return fetchWithTimeout(`${baseUrl}${urlPath}`, { ...options, headers }, timeoutMs || MOONRAKER_TIMEOUT);
+  },
+  hasPrinter: () => hasUpstreamTarget(),
+  log: (level, msg) => log(level, msg),
+});
+
 function notifyWebui(event, data = {}) {
   const msg = JSON.stringify({
     jsonrpc: "2.0",
@@ -279,6 +333,56 @@ function notifyWebui(event, data = {}) {
 
 async function sendGcode(script) {
   return callMoonrakerJsonRpc("printer.gcode.script", { script });
+}
+
+const PRINT_OPTION_KEYS = ["auto_bed_leveling", "flow_calibrate", "time_lapse_camera"];
+const truthy = (v) => v === true || ["true", "1", "yes"].includes(String(v).toLowerCase());
+
+/**
+ * SDCARD_PRINT_FILE_WITH_PARAMETERS command for the native-dialog / POST paths.
+ * Only known option keys are accepted and the filename is validated, so request
+ * data can never inject extra G-code.
+ */
+function buildSdcardPrintScript(filename, options = {}) {
+  if (!isSafeGcodeFilename(filename)) throw new Error(`unsafe filename: ${JSON.stringify(filename)}`);
+  let script = `SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="${filename}"`;
+  for (const k of PRINT_OPTION_KEYS) {
+    if (options[k] !== undefined) script += ` ${k.toUpperCase()}=${truthy(options[k]) ? "1" : "0"}`;
+  }
+  return script;
+}
+
+/**
+ * Start a print the way the WebUI confirm flow does: apply BambuStudio's
+ * filament→toolhead map, set print preferences, then printer.print.start.
+ * `query` carries auto_bed_leveling / flow_calibrate / time_lapse_camera
+ * ("1" = on) and extruder_map_table (JSON [[slicerTool, physicalTool], ...]).
+ */
+async function startPrintWithOptions(filename, query, label) {
+  // filename goes to Moonraker as a JSON-RPC param (not G-code text), so it needs no escaping.
+  if (typeof filename !== "string" || !filename) throw new Error("filename required");
+  const bedLevel = query.auto_bed_leveling === "1" ? 1 : 0;
+  const flowCal = query.flow_calibrate === "1" ? 1 : 0;
+  const timelapse = query.time_lapse_camera === "1" ? 1 : 0;
+  let mapTable = [];
+  try {
+    mapTable = parseExtruderMapTable(query.extruder_map_table);
+  } catch (e) {
+    log("WARN", `extruder_map_table ignored: ${e.message}`);
+  }
+  log("INFO", `${label}: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)}`);
+  for (const [configExt, mapExt] of mapTable) {
+    await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
+  }
+  if (mapTable.length > 0) {
+    const usedExtruders = [...new Set(mapTable.map(([, m]) => m))].sort((a, b) => a - b);
+    await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(",")}`);
+  }
+  await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
+  const result = await callMoonrakerJsonRpc("printer.print.start", { filename });
+  log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
+  spoolTracker.beginJob(filename, mapTable, "bridge"); // async; never blocks the print
+  return result;
 }
 
 async function callMoonrakerJsonRpc(method, params = {}) {
@@ -338,6 +442,10 @@ async function callMoonrakerJsonRpc(method, params = {}) {
 const app = express();
 
 app.set("etag", false);
+// Block cross-site browser requests and DNS-rebinding Host names (security.js).
+// Runs before body parsing and every route: state-changing endpoints are plain
+// GETs (JSONP), so method-based CSRF protection would not cover them.
+app.use(requestGuard(() => printerConfig.allowedHosts, log));
 // v5.47.0: gzip responses ≥1KB for clients that send accept-encoding (the
 // upstream Bridge's node-fetch always does). Cuts cross-Tailscale transfer
 // of file listings / G-code text by ~70-80%. Already-compressed payloads
@@ -411,10 +519,10 @@ app.get("/fluidd/{*path}", (req, res) => {
 app.get(["/", "/webui.html"], (req, res) => {
   const { host, port, apikey, upstream } = req.query;
 
-  // 始终先加载当前配置，保证状态一致性
+  // Always reload the saved config first so this page reflects the current state
   loadConfig();
 
-  // 处理查询参数更新（upstream: 级联模式连另一台 Bridge；host: 直连打印机）
+  // Apply query-param updates (upstream: cascade to another Bridge; host: direct printer)
   if (upstream !== undefined && String(upstream).trim()) {
     printerConfig.upstream = String(upstream).trim().replace(/\/+$/, "");
     saveConfig();
@@ -441,22 +549,14 @@ app.get("/snapmaker.png", (req, res) => {
   res.status(404).send("Not found");
 });
 
-// AI Lab static assets
-app.get("/ailab.css", (req, res) => {
-  const p = path.join(WEB_DIR, "ailab.css");
-  if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: 'allow' });
-  res.status(404).end();
-});
-app.get("/ailab.js", (req, res) => {
-  const p = path.join(WEB_DIR, "ailab.js");
-  if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: 'allow' });
-  res.status(404).end();
-});
-app.get("/gcvt.js", (req, res) => {
-  const p = path.join(WEB_DIR, "gcvt.js");
-  if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: 'allow' });
-  res.status(404).end();
-});
+// WebUI panel assets
+for (const asset of ["gcvt.js", "gcvt.css", "device_extras.js"]) {
+  app.get(`/${asset}`, (req, res) => {
+    const p = path.join(WEB_DIR, asset);
+    if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: "allow" });
+    res.status(404).end();
+  });
+}
 
 app.get("/api/bridge/config", (req, res) => {
   res.json({
@@ -646,7 +746,8 @@ app.get("/api/bridge/debug/export", (req, res) => {
   content += `Version: ${BRIDGE_VERSION}\n`;
   content += `Time: ${new Date().toISOString()}\n`;
   content += `Connection: ${printerConfig.upstream ? `upstream bridge ${printerConfig.upstream}` : `printer ${printerConfig.host}:${printerConfig.port}`}\n`;
-  content += `Config: ${JSON.stringify(printerConfig, null, 2)}\n`;
+  // Redact secrets — users attach this export to public GitHub issues.
+  content += `Config: ${JSON.stringify({ ...printerConfig, apikey: printerConfig.apikey ? "<redacted>" : "" }, null, 2)}\n`;
   content += `Log file: ${LOG_FILE}\n`;
   content += `Web dir: ${WEB_DIR}\n`;
   content += `Bridge dir: ${BRIDGE_DIR}\n\n`;
@@ -664,17 +765,12 @@ app.post("/api/bridge/confirm_print", async (req, res) => {
   // Consumed via WebUI — close any lingering native desktop dialog
   cancelActiveDialog();
 
-  let script = `SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="${filename}"`;
-  for (const [k, v] of Object.entries(options)) {
-    const val = ["true", "1", "yes"].includes(String(v).toLowerCase()) ? "1" : "0";
-    script += ` ${k.toUpperCase()}=${val}`;
-  }
-
-  log("INFO", `Confirm print: ${script}`);
-
   try {
+    const script = buildSdcardPrintScript(filename, options);
+    log("INFO", `Confirm print: ${script}`);
     await sendGcode(script);
     log("INFO", `Print started: ${filename}`);
+    spoolTracker.beginJob(filename, [], "bridge");
     res.json({ started: true, filename });
   } catch (e) {
     log("ERROR", `Confirm print error: ${e.message}`);
@@ -701,78 +797,33 @@ app.get("/api/bridge/confirm_print.js", async (req, res) => {
     res.send(`${cb}(${JSON.stringify({ error: "no_pending_print" })});`);
     return;
   }
-  const bedLevel = req.query.auto_bed_leveling === "1" ? 1 : 0;
-  const flowCal = req.query.flow_calibrate === "1" ? 1 : 0;
-  const timelapse = req.query.time_lapse_camera === "1" ? 1 : 0;
-  let mapTable = [];
-  if (req.query.extruder_map_table) {
-    try {
-      if (req.query.extruder_map_table.length > 4096) throw new Error("extruder_map_table too large");
-      mapTable = JSON.parse(req.query.extruder_map_table);
-      if (!Array.isArray(mapTable)) throw new Error("extruder_map_table not an array");
-    } catch (e) { log("WARN", `extruder_map_table parse error: ${e.message}`); mapTable = []; }
-  }
   const filename = pendingPrintFile;
   pendingPrintFile = "";
   // Consumed via WebUI — close any lingering native desktop dialog
   cancelActiveDialog();
-  log("INFO", `Confirm print: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)}`);
+  res.type("application/javascript");
   try {
-    for (const [configExt, mapExt] of mapTable) {
-      await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
-    }
-    if (mapTable.length > 0) {
-      const usedExtruders = [...new Set(mapTable.map(([_, m]) => m))].sort();
-      await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(',')}`);
-    }
-    await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
-    const result = await callMoonrakerJsonRpc("printer.print.start", { filename: filename });
-    log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
-    res.type("application/javascript");
+    const result = await startPrintWithOptions(filename, req.query, "confirm_print");
     res.send(`${cb}(${JSON.stringify({ started: true, filename, result })});`);
   } catch (e) {
     log("ERROR", `confirm_print error: ${e.message}`);
-    res.type("application/javascript");
     res.send(`${cb}(${JSON.stringify({ error: e.message })});`);
   }
 });
 
 app.get("/api/bridge/start_print.js", async (req, res) => {
   const cb = req.query.cb || "callback";
-  const path = req.query.path;
-  if (!path) {
-    res.type("application/javascript");
+  const filePath = req.query.path;
+  res.type("application/javascript");
+  if (!filePath) {
     res.send(`${cb}(${JSON.stringify({ error: "path_required" })});`);
     return;
   }
-  const bedLevel = req.query.auto_bed_leveling === "1" ? 1 : 0;
-  const flowCal = req.query.flow_calibrate === "1" ? 1 : 0;
-  const timelapse = req.query.time_lapse_camera === "1" ? 1 : 0;
-  let mapTable = [];
-  if (req.query.extruder_map_table) {
-    try {
-      if (req.query.extruder_map_table.length > 4096) throw new Error("extruder_map_table too large");
-      mapTable = JSON.parse(req.query.extruder_map_table);
-      if (!Array.isArray(mapTable)) throw new Error("extruder_map_table not an array");
-    } catch (e) { log("WARN", `extruder_map_table parse error: ${e.message}`); mapTable = []; }
-  }
-  log("INFO", `start_print: path=${path} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)}`);
   try {
-    for (const [configExt, mapExt] of mapTable) {
-      await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
-    }
-    if (mapTable.length > 0) {
-      const usedExtruders = [...new Set(mapTable.map(([_, m]) => m))].sort();
-      await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(',')}`);
-    }
-    await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
-    const result = await callMoonrakerJsonRpc("printer.print.start", { filename: path });
-    log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ started: true, path, result })});`);
+    const result = await startPrintWithOptions(filePath, req.query, "start_print");
+    res.send(`${cb}(${JSON.stringify({ started: true, path: filePath, result })});`);
   } catch (e) {
     log("ERROR", `start_print error: ${e.message}`);
-    res.type("application/javascript");
     res.send(`${cb}(${JSON.stringify({ error: e.message })});`);
   }
 });
@@ -855,26 +906,6 @@ app.get("/api/bridge/open_external.js", async (req, res) => {
   } else {
     log("INFO", `Opened external URL: ${url}`);
     res.send(`${cb}(${JSON.stringify({ success: true })});`);
-  }
-});
-
-// 打开本地文件夹
-app.get("/api/ai/open_folder.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  const target = req.query.target; // workspace | gcode | stl
-  let dir;
-  switch (target) {
-    case "gcode": dir = sliceAgent.GCODE_DIR(); break;
-    case "stl": dir = sliceAgent.STL_DIR(); break;
-    default: dir = sliceAgent.WORKSPACE_DIR(); break;
-  }
-  const err = await openPathExternally(dir);
-  res.type("application/javascript");
-  // Windows explorer always returns non-zero even on success — treat as success on Windows
-  if (err && process.platform !== "win32") {
-    res.send(`${cb}(${JSON.stringify({ error: err.message })});`);
-  } else {
-    res.send(`${cb}(${JSON.stringify({ success: true, path: dir })});`);
   }
 });
 
@@ -997,12 +1028,16 @@ app.get("/api/bridge/restart.js", (req, res) => {
   res.type("application/javascript");
   res.send(`${cb}(${JSON.stringify({ ok: true })});`);
   setTimeout(() => {
-    const child = require("child_process").spawn(
-      process.execPath,
-      [process.argv[1]],
-      { detached: true, stdio: "ignore", cwd: process.cwd() }
-    );
-    child.unref();
+    // Under systemd (Restart=always) the service manager restarts us; spawning
+    // our own child too would race it for the port (and get killed with the cgroup).
+    if (!process.env.INVOCATION_ID) {
+      const child = spawn(
+        process.execPath,
+        [process.argv[1]],
+        { detached: true, stdio: "ignore", cwd: process.cwd() }
+      );
+      child.unref();
+    }
     process.exit(0);
   }, 500);
 });
@@ -1011,7 +1046,7 @@ app.get("/api/bridge/scan", async (req, res) => {
   try {
     const { Bonjour } = require("bonjour-service");
     const bonjour = new Bonjour();
-    const timeout = parseInt(req.query.timeout) || 5;
+    const timeout = Math.min(Math.max(parseInt(req.query.timeout, 10) || 5, 1), 30);
     const found = [];
 
     const browser = bonjour.find({ type: "snapmaker" }, (service) => {
@@ -1146,6 +1181,15 @@ async function handleUploadWithConfirm(req, res) {
     if (uploadResp.status === 200 || uploadResp.status === 201) {
       const uploadedPath = respData?.result?.item?.path || file.originalFilename || "";
       log("INFO", `Uploaded: ${uploadedPath}, print_flag=${printFlag}`);
+      // We already hold the G-code in memory — compute per-tool usage now so
+      // Spoolman tracking doesn't need to download it back from the printer.
+      if (isGcode && spoolTracker.config().enabled) {
+        try {
+          spoolTracker.rememberUsage(uploadedPath, spoolman.parseToolUsage(fileContent.toString("utf-8")));
+        } catch (e) {
+          log("WARN", `Spoolman usage parse failed: ${e.message}`);
+        }
+      }
 
       if (printFlag && uploadedPath) {
         pendingPrintFile = uploadedPath;
@@ -1159,16 +1203,12 @@ async function handleUploadWithConfirm(req, res) {
             pendingPrintFile = "";
 
             if (dialogResult) {
-              let script = `SDCARD_PRINT_FILE_WITH_PARAMETERS FILENAME="${uploadedPath}"`;
-              for (const k of ["auto_bed_leveling", "flow_calibrate", "time_lapse_camera"]) {
-                if (k in dialogResult) {
-                  script += ` ${k.toUpperCase()}=${dialogResult[k] ? "1" : "0"}`;
-                }
-              }
-              log("INFO", `Dialog confirmed, sending: ${script}`);
               try {
+                const script = buildSdcardPrintScript(uploadedPath, dialogResult);
+                log("INFO", `Dialog confirmed, sending: ${script}`);
                 await sendGcode(script);
                 log("INFO", `Print started after dialog: ${uploadedPath}`);
+                spoolTracker.beginJob(uploadedPath, [], "bridge");
               } catch (e) {
                 log("ERROR", `Failed to start print after dialog: ${e.message}`);
               }
@@ -1284,443 +1324,219 @@ async function proxyToMoonraker(req, res, targetPath) {
   }
 }
 
-// ─── AI Lab Endpoints ───
-function aiErrMsg(e) { return e.message || (e.cause && (e.cause.message || e.cause.code || String(e.cause))) || String(e); }
+// ─── Spoolman Endpoints ───
+// JSONP (GET .js) like the rest of the WebUI API: BambuStudio's WebView blocks
+// fetch/XHR but allows <script> loads. Cross-site use is blocked by requestGuard.
 
-app.get("/api/ai/config.js", (req, res) => {
-  const cb = req.query.cb || "callback";
-  const ws = sliceAgent.loadWorkspace();
-
-  // 从 soul.md 提取身份信息
-  const soulMd = ws["soul.md"] || "";
-  const nameMatch = soulMd.match(/\*\*名称\*\*:\s*(.+)/);
-  const roleMatch = soulMd.match(/\*\*角色\*\*:\s*(.+)/);
-  const goalMatch = soulMd.match(/研究.*?—\s*(.+)/);
-
-  // 从 skills/ 目录提取技能列表
-  const skills = ws.skills ? Object.entries(ws.skills).map(([f, content]) => {
-    const nameMatch = content.match(/##\s*\w+\s*—\s*(.+)/);
-    const idMatch = f.replace(".md", "");
-    return {
-      id: idMatch,
-      name: nameMatch ? nameMatch[1].trim() : idMatch,
-      desc: content.split("\n").find(l => l.startsWith("### 描述"))?.replace("### 描述", "").trim() || "",
-      status: "active",
-    };
-  }) : [];
-
-  // 从 tools/ 目录提取工具列表
-  const tools = ws.tools ? Object.entries(ws.tools).map(([f, content]) => {
-    const nameMatch = content.match(/#\s+.+—\s*(.+)/);
-    const idMatch = f.replace(".md", "");
-    return {
-      id: idMatch,
-      name: nameMatch ? nameMatch[1].trim() : idMatch,
-      desc: content.split("\n").find(l => l.startsWith("## 描述"))?.replace("## 描述", "").trim() || "",
-      status: "active",
-    };
-  }) : [];
-
-  // 从 memory.md 提取统计
-  const memoryMd = ws["memory.md"] || "";
-  const experienceCount = (memoryMd.match(/### \[/g) || []).length;
-  const knownIssues = [];
-  const issueRegex = /### #(\d+)\s+(.+)/g;
-  let issueMatch;
-  while ((issueMatch = issueRegex.exec(memoryMd)) !== null) {
-    knownIssues.push({ id: parseInt(issueMatch[1]), title: issueMatch[2].trim() });
-  }
-
+function spoolmanJsonp(req, res, obj) {
   res.type("application/javascript");
-  res.send(`${cb}(${JSON.stringify({
-    aiConfig: { provider: aiConfig.provider, model: aiConfig.model, customBaseUrl: aiConfig.customBaseUrl, hasKey: !!aiConfig.apiKey },
-    providers: Object.fromEntries(Object.entries(sliceAgent.AI_PROVIDERS).map(([k, v]) => [k, { name: v.name, defaultModel: v.defaultModel, availableModels: v.availableModels, isLocal: !!v.isLocal, isCustom: !!v.isCustom }])),
-    cliAvailable: sliceAgent.VOXELFLOW_BIN !== "voxelflow" || require("child_process").spawnSync("voxelflow", ["--version"], { timeout: 3000 }).status === 0,
-    cliBinary: sliceAgent.VOXELFLOW_BIN,
-    workspace: {
-      soul: {
-        name: nameMatch ? nameMatch[1].trim() : "VoxelFlow AI",
-        version: "1.0",
-        role: roleMatch ? roleMatch[1].trim() : "FDM 3D打印 AI切片引擎",
-        goal: goalMatch ? goalMatch[1].trim() : "研究LLM辅助切片可行性",
-      },
-      knowledge: ws["knowledge.md"] ? { sections: (ws["knowledge.md"].match(/^## \d+\. .+$/gm) || []).map(s => s.replace(/^## \d+\. /, "")) } : [],
-      skills,
-      tools,
-      memory: {
-        description: "项目上下文 + 切片经验 + 用户偏好 + 已知问题",
-        experienceCount,
-        knownIssues,
-      },
-    },
-  })});`);
+  res.send(`${req.query.cb || "callback"}(${JSON.stringify(obj)});`);
+}
+
+app.get("/spoolman", (req, res) => {
+  const p = path.join(WEB_DIR, "spoolman.html");
+  if (fs.existsSync(p)) return res.sendFile(p, { dotfiles: "allow" });
+  res.status(404).send("spoolman.html not found — re-run the installer");
 });
 
-app.get("/api/ai/save_config.js", (req, res) => {
-  const cb = req.query.cb || "callback";
-  if (req.query.provider) aiConfig.provider = req.query.provider;
-  if (req.query.model) aiConfig.model = req.query.model;
-  if (req.query.apiKey) aiConfig.apiKey = req.query.apiKey;
-  if (req.query.customBaseUrl) aiConfig.customBaseUrl = req.query.customBaseUrl;
+app.get("/api/bridge/spoolman/status.js", (req, res) => {
+  spoolmanJsonp(req, res, spoolTracker.status());
+});
+
+// ?url=&enabled=1&autoTrack=1&force=0 (each optional)
+app.get("/api/bridge/spoolman/config.js", (req, res) => {
+  const q = req.query;
+  const cfg = spoolTracker.config();
+  if (q.url !== undefined) {
+    const url = String(q.url).trim().replace(/\/+$/, "");
+    if (url && !/^https?:\/\//i.test(url)) return spoolmanJsonp(req, res, { error: "URL must start with http:// or https://" });
+    cfg.url = url;
+  }
+  const flag = (v) => v === "1" || v === "true";
+  if (q.enabled !== undefined) cfg.enabled = flag(q.enabled);
+  if (q.autoTrack !== undefined) cfg.autoTrack = flag(q.autoTrack);
+  if (q.force !== undefined) cfg.force = flag(q.force);
   saveConfig();
-  log("INFO", `AI config saved: provider=${aiConfig.provider} model=${aiConfig.model}`);
+  if (cfg.enabled) spoolTracker.start();
+  else spoolTracker.stop();
+  log("INFO", `Spoolman config saved: enabled=${cfg.enabled} url=${cfg.url}`);
+  spoolmanJsonp(req, res, spoolTracker.status());
+});
+
+// ?tool=0-15&spool_id=<id or empty to clear>
+app.get("/api/bridge/spoolman/assign.js", (req, res) => {
+  const tool = Number(req.query.tool);
+  if (!Number.isInteger(tool) || tool < 0 || tool > 15) return spoolmanJsonp(req, res, { error: "tool must be 0-15" });
+  const raw = req.query.spool_id;
+  const id = raw === undefined || raw === "" ? null : Number(raw);
+  if (id !== null && !(Number.isInteger(id) && id > 0)) return spoolmanJsonp(req, res, { error: "spool_id must be a positive integer" });
+  const cfg = spoolTracker.config();
+  cfg.tools = { ...(cfg.tools || {}) };
+  if (id === null) delete cfg.tools[tool];
+  else cfg.tools[tool] = id;
+  saveConfig();
+  log("INFO", `Spoolman: toolhead ${tool + 1} → ${id === null ? "none" : `spool #${id}`}`);
+  spoolmanJsonp(req, res, spoolTracker.status());
+});
+
+app.get("/api/bridge/spoolman/spools.js", async (req, res) => {
+  try {
+    const spools = await spoolTracker.client().listSpools();
+    spoolmanJsonp(req, res, { spools: (spools || []).map(spoolman.summarizeSpool) });
+  } catch (e) {
+    spoolmanJsonp(req, res, { error: e.message });
+  }
+});
+
+app.get("/api/bridge/spoolman/test.js", async (req, res) => {
+  try {
+    const url = req.query.url ? String(req.query.url).trim() : spoolTracker.config().url;
+    const info = await new spoolman.SpoolmanClient(url).info();
+    spoolmanJsonp(req, res, { ok: true, version: info && info.version });
+  } catch (e) {
+    spoolmanJsonp(req, res, { ok: false, error: e.message });
+  }
+});
+
+app.get("/api/bridge/spoolman/clear_job.js", (req, res) => {
+  spoolTracker.state.job = null;
+  spoolTracker._save();
+  spoolmanJsonp(req, res, spoolTracker.status());
+});
+
+// ─── G-code Convert Endpoints (BambuStudio → OrcaSlicer layout, gcode_convert.js) ───
+// JSONP (.js) endpoints are reached through the WebUI's bridgeGET helper.
+function errMsg(e) { return e.message || (e.cause && (e.cause.message || e.cause.code || String(e.cause))) || String(e); }
+
+function sendJsonp(req, res, obj) {
   res.type("application/javascript");
-  res.send(`${cb}(${JSON.stringify({ ok: true })});`);
-});
+  res.send(`${req.query.cb || "callback"}(${JSON.stringify(obj)});`);
+}
 
-// POST version — API Key in body, not URL
-app.post("/api/ai/save_config", express.json(), (req, res) => {
-  const body = req.body || {};
-  if (body.provider) aiConfig.provider = body.provider;
-  if (body.model) aiConfig.model = body.model;
-  if (body.apiKey) aiConfig.apiKey = body.apiKey;
-  if (body.customBaseUrl) aiConfig.customBaseUrl = body.customBaseUrl;
-  saveConfig();
-  log("INFO", `AI config saved: provider=${aiConfig.provider} model=${aiConfig.model}`);
-  res.json({ ok: true });
-});
-
-app.get("/api/ai/test_connection.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
+app.get("/api/gcode/list.js", (req, res) => {
   try {
-    const testConfig = {
-      provider: req.query.provider || aiConfig.provider,
-      model: req.query.model || aiConfig.model,
-      apiKey: req.query.apiKey || aiConfig.apiKey,
-      customBaseUrl: req.query.customBaseUrl || aiConfig.customBaseUrl,
-    };
-    const result = await sliceAgent.testAiConnection(testConfig);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify(result)});`);
+    sendJsonp(req, res, { ok: true, files: gcodeConvert.listGcodeFiles() });
   } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
   }
 });
 
-// POST version — API Key in body, not URL
-app.post("/api/ai/test_connection", express.json(), async (req, res) => {
-  try {
-    const body = req.body || {};
-    const testConfig = {
-      provider: body.provider || aiConfig.provider,
-      model: body.model || aiConfig.model,
-      apiKey: body.apiKey || aiConfig.apiKey,
-      customBaseUrl: body.customBaseUrl || aiConfig.customBaseUrl,
-    };
-    const result = await sliceAgent.testAiConnection(testConfig);
-    res.json(result);
-  } catch (e) {
-    res.json({ ok: false, error: aiErrMsg(e) });
-  }
-});
-
-app.get("/api/ai/download/:name", (req, res) => {
-  const gcodeName = req.params.name;
-  const gcodePath = sliceAgent.getGcodePath(gcodeName);
-  if (!gcodePath) return res.status(404).json({ error: "G-code not found" });
-  res.download(gcodePath, gcodeName);
-});
-
-app.get("/api/ai/read_gcode.js", (req, res) => {
-  const cb = req.query.cb || "callback";
+app.get("/api/gcode/read.js", (req, res) => {
   try {
     const gcodeName = req.query.gcode_name;
     if (!gcodeName) throw new Error("gcode_name parameter required");
-    const gcodePath = sliceAgent.getGcodePath(gcodeName);
+    const gcodePath = gcodeConvert.getGcodePath(gcodeName);
     if (!gcodePath) throw new Error("G-code not found: " + gcodeName);
-    const maxLines = parseInt(req.query.max_lines) || 500;
-    const content = fs.readFileSync(gcodePath, "utf-8");
-    const lines = content.split("\n");
-    const totalLines = lines.length;
-    const shown = lines.slice(0, maxLines).join("\n");
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, total_lines: totalLines, shown_lines: Math.min(maxLines, totalLines), content: shown })});`);
+    const maxLines = Math.min(parseInt(req.query.max_lines, 10) || 500, 5000);
+    const lines = fs.readFileSync(gcodePath, "utf-8").split("\n");
+    sendJsonp(req, res, { ok: true, total_lines: lines.length, shown_lines: Math.min(maxLines, lines.length), content: lines.slice(0, maxLines).join("\n") });
   } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
   }
 });
 
-app.get("/api/ai/upload_to_printer.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    if (!hasUpstreamTarget()) throw new Error("No printer configured");
-    const gcodeName = req.query.gcode_name;
-    const gcodePath = sliceAgent.getGcodePath(gcodeName);
-    if (!gcodePath) throw new Error("G-code not found: " + gcodeName);
-    const fileContent = fs.readFileSync(gcodePath);
-    const FD = require("form-data");
-    const formData = new FD();
-    formData.append("file", fileContent, { filename: gcodeName });
-    // No timeout for uploads: file size × network speed is uncontrollable (traps.md #148).
-    const uploadUrl2 = `${getBaseUrl()}/server/files/upload`;
-    const uploadResp = await fetch(uploadUrl2, {
-      method: "POST",
-      headers: { ...moonrakerHeaders(), ...formData.getHeaders() },
-      body: formData,
-      agent: agentFor(uploadUrl2),
-    });
-    const respData = await uploadResp.json();
-    if (uploadResp.status === 200 || uploadResp.status === 201) {
-      const uploadedPath = respData?.result?.item?.path || gcodeName;
-      log("INFO", `AI Lab: gcode uploaded to printer: ${uploadedPath}`);
-      res.type("application/javascript");
-      res.send(`${cb}(${JSON.stringify({ ok: true, path: uploadedPath })});`);
-    } else {
-      throw new Error(`Upload failed: ${uploadResp.status} ${JSON.stringify(respData)}`);
-    }
-  } catch (e) {
-    log("ERROR", `AI Lab upload_to_printer error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-app.get("/api/ai/list_gcode.js", (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const files = sliceAgent.listGcodeFiles();
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, files })});`);
-  } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-app.get("/api/ai/download_gcode", (req, res) => {
-  try {
-    const gcodeName = req.query.gcode_name;
-    if (!gcodeName) return res.status(400).json({ ok: false, error: "gcode_name required" });
-    const gcodePath = sliceAgent.getGcodePath(gcodeName);
-    if (!gcodePath || !fs.existsSync(gcodePath)) return res.status(404).json({ ok: false, error: "File not found" });
-    res.download(gcodePath, gcodeName);
-  } catch (e) {
-    res.status(500).json({ ok: false, error: aiErrMsg(e) });
-  }
-});
-
-app.get("/api/ai/optimize_gcode.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const gcodeName = req.query.gcode_name;
-    if (!gcodeName) throw new Error("gcode_name parameter required");
-    const result = await sliceAgent.optimizeGcode(gcodeName, aiConfig);
-    log("INFO", `AI Lab: gcode optimized: ${gcodeName} patches=${result.patches_applied || 0}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, ...result })});`);
-  } catch (e) {
-    log("ERROR", `AI Lab optimize_gcode error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-app.get("/api/ai/convert_gcode.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const gcodeName = req.query.gcode_name;
-    if (!gcodeName) throw new Error("gcode_name parameter required");
-    const result = sliceAgent.convertGcode(gcodeName);
-    log("INFO", `AI Lab: gcode converted: ${gcodeName} → ${result.converted_gcode_name}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, ...result })});`);
-  } catch (e) {
-    log("ERROR", `AI Lab convert_gcode error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-// ─── 流式打印问答（JSONP 轮询模式） ───
-app.get("/api/ai/qa_stream_start.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const question = req.query.question;
-    if (!question) throw new Error("question parameter required");
-    const context = req.query.context || "";
-    const streamId = await sliceAgent.printQAStream(question, context, aiConfig);
-    log("INFO", `AI Lab: stream QA started: ${streamId}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, streamId })});`);
-  } catch (e) {
-    log("ERROR", `AI Lab qa_stream_start error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-app.get("/api/ai/qa_stream_poll.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const streamId = req.query.stream_id;
-    if (!streamId) throw new Error("stream_id parameter required");
-    const result = sliceAgent.pollQAStream(streamId);
-    if (result.done && result.error) {
-      // 流出错，清理
-      sliceAgent.cleanupQAStream(streamId);
-    } else if (result.done && !result.error) {
-      // 流完成，延迟清理（确保最后一个 poll 能取到数据）
-      setTimeout(() => sliceAgent.cleanupQAStream(streamId), 5000);
-    }
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify(result)});`);
-  } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-// Upload G-code file for optimization
-app.post("/api/ai/upload_gcode", async (req, res) => {
+app.post("/api/gcode/upload", async (req, res) => {
+  let file;
   try {
     const formidable = require("formidable");
     const form = new formidable.IncomingForm({ maxFileSize: 500 * 1024 * 1024 });
-    const [fields, files] = await new Promise((resolve, reject) => {
-      form.parse(req, (err, fields, files) => {
-        if (err) reject(err);
-        else resolve([fields, files]);
-      });
-    });
-    const file = files.gcode?.[0] || files.file?.[0];
+    const [, files] = await form.parse(req);
+    file = files.gcode?.[0] || files.file?.[0];
     if (!file) return res.status(400).json({ error: "no_file" });
-    const buffer = fs.readFileSync(file.filepath);
-    const gcodeName = sliceAgent.saveGcodeFile(file.originalFilename, buffer);
-    log("INFO", `AI Lab: gcode uploaded for optimization: ${gcodeName}`);
-    try { fs.unlinkSync(file.filepath); } catch (_) {}
+    const gcodeName = gcodeConvert.saveGcodeFile(file.originalFilename, fs.readFileSync(file.filepath));
+    log("INFO", `G-code convert: uploaded ${gcodeName}`);
     res.json({ ok: true, gcode_name: gcodeName });
   } catch (e) {
-    log("ERROR", `AI Lab upload_gcode error: ${aiErrMsg(e)}`);
-    res.status(500).json({ error: aiErrMsg(e) });
+    log("ERROR", `G-code convert upload error: ${errMsg(e)}`);
+    res.status(500).json({ error: errMsg(e) });
+  } finally {
+    if (file) try { fs.unlinkSync(file.filepath); } catch (_) {}
   }
 });
 
-// List G-code files from printer (Moonraker)
-app.get("/api/ai/list_printer_gcode.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
+app.get("/api/gcode/convert.js", (req, res) => {
   try {
-    if (!hasUpstreamTarget()) {
-      res.type("application/javascript");
-      res.send(`${cb}(${JSON.stringify({ ok: false, error: "No printer configured" })});`);
-      return;
-    }
-    const resp = await fetchWithTimeout(`${getBaseUrl()}/server/files/list?root=gcodes`, {
-      headers: moonrakerHeaders(),
-    });
-    const data = await resp.json();
-    const items = (data.result || []).filter(f => f.path?.match(/\.gcode$/i));
-    const files = items.map(f => ({
-      name: f.path.replace(/^.*\//, ""),
-      path: f.path,
-      size: f.size ? (f.size / 1024).toFixed(1) + "KB" : "?",
-    }));
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, files })});`);
+    const gcodeName = req.query.gcode_name;
+    if (!gcodeName) throw new Error("gcode_name parameter required");
+    const result = gcodeConvert.convertGcode(gcodeName);
+    log("INFO", `G-code converted: ${gcodeName} → ${result.converted_gcode_name}`);
+    sendJsonp(req, res, { ok: true, ...result });
   } catch (e) {
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
+    log("ERROR", `G-code convert error: ${errMsg(e)}`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
   }
 });
 
-// Check G-code format (BambuStudio vs OrcaSlicer) by reading first 32KB from printer
-app.get("/api/ai/check_gcode_format.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
+app.get("/api/gcode/download", (req, res) => {
+  const gcodeName = req.query.gcode_name;
+  if (!gcodeName) return res.status(400).json({ ok: false, error: "gcode_name required" });
+  const gcodePath = gcodeConvert.getGcodePath(gcodeName);
+  if (!gcodePath) return res.status(404).json({ ok: false, error: "File not found" });
+  res.download(gcodePath, gcodeName);
+});
+
+app.get("/api/gcode/upload_to_printer.js", async (req, res) => {
+  try {
+    if (!hasUpstreamTarget()) throw new Error("No printer configured");
+    const gcodeName = req.query.gcode_name;
+    const gcodePath = gcodeConvert.getGcodePath(gcodeName);
+    if (!gcodePath) throw new Error("G-code not found: " + gcodeName);
+    const FD = require("form-data");
+    const formData = new FD();
+    formData.append("file", fs.readFileSync(gcodePath), { filename: gcodeName });
+    // No timeout for uploads: file size × network speed is uncontrollable (traps.md #148).
+    const uploadUrl = `${getBaseUrl()}/server/files/upload`;
+    const uploadResp = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { ...moonrakerHeaders(), ...formData.getHeaders() },
+      body: formData,
+      agent: agentFor(uploadUrl),
+    });
+    const respData = await uploadResp.json();
+    if (uploadResp.status !== 200 && uploadResp.status !== 201) {
+      throw new Error(`Upload failed: ${uploadResp.status} ${JSON.stringify(respData)}`);
+    }
+    const uploadedPath = respData?.result?.item?.path || gcodeName;
+    log("INFO", `G-code convert: uploaded to printer: ${uploadedPath}`);
+    sendJsonp(req, res, { ok: true, path: uploadedPath });
+  } catch (e) {
+    log("ERROR", `G-code upload_to_printer error: ${errMsg(e)}`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
+  }
+});
+
+app.get("/api/gcode/open_folder.js", async (req, res) => {
+  const gcodeDir = gcodeConvert.GCODE_DIR();
+  fs.mkdirSync(gcodeDir, { recursive: true });
+  const err = await openPathExternally(gcodeDir);
+  // Windows explorer returns a non-zero exit code even on success
+  if (err && process.platform !== "win32") {
+    log("WARN", `open_folder failed: ${err.message}`);
+    return sendJsonp(req, res, { ok: false, error: err.message });
+  }
+  sendJsonp(req, res, { ok: true, path: gcodeDir });
+});
+
+// Detect BambuStudio vs OrcaSlicer format of a file on the printer from its first 32 KB.
+app.get("/api/gcode/check_format.js", async (req, res) => {
   try {
     const filePath = req.query.path;
     if (!filePath) throw new Error("path parameter required");
     if (!hasUpstreamTarget()) throw new Error("No printer configured");
     const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    // Range request: only download first 32KB for format detection
-    const rangeUrl = `${getBaseUrl()}/server/files/gcodes/${encodedPath}`;
-    const resp = await fetch(rangeUrl, {
-      headers: { ...moonrakerHeaders(), Range: "bytes=0-32767" },
-      agent: agentFor(rangeUrl),
-    });
-    if (!resp.ok && resp.status !== 206) throw new Error(`Moonraker download failed: ${resp.status}`);
-    const buf = Buffer.from(await resp.arrayBuffer());
-    const head = buf.toString("utf-8");
-    // Detect format by layer marker (traps.md #116)
+    const r = await moonrakerFetch(`/server/files/gcodes/${encodedPath}`, { headers: { Range: "bytes=0-32767" } });
+    if (!r.ok && r.status !== 206) throw new Error(`Moonraker download failed: ${r.status}`);
+    const head = Buffer.from(await r.arrayBuffer()).toString("utf-8");
     let format = "unknown";
     if (head.includes("; FEATURE:")) format = "bambu";
     else if (head.includes(";TYPE:")) format = "orca";
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, format })});`);
+    sendJsonp(req, res, { ok: true, format });
   } catch (e) {
-    log("ERROR", `check_gcode_format error: ${e.message}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
+    log("ERROR", `check_format error: ${e.message}`);
+    sendJsonp(req, res, { ok: false, error: errMsg(e) });
   }
 });
 
-// Fetch G-code from printer for optimization
-// Download progress tracker
-let fetchProgress = { active: false, bytesReceived: 0, bytesTotal: 0, status: "idle", error: null, gcodeName: null };
-
-app.get("/api/ai/fetch_printer_gcode_progress.js", (req, res) => {
-  const cb = req.query.cb || "callback";
-  res.type("application/javascript");
-  res.send(`${cb}(${JSON.stringify({ ok: true, ...fetchProgress })});`);
-});
-
-app.get("/api/ai/fetch_printer_gcode.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  try {
-    const filePath = req.query.path;
-    if (!filePath) throw new Error("path parameter required");
-    if (!hasUpstreamTarget()) throw new Error("No printer configured");
-    // Download from Moonraker — encode path segments for URLs with spaces/CJK
-    const encodedPath = filePath.split("/").map(encodeURIComponent).join("/");
-    // No timeout for downloads: G-code files can be large, download time is uncontrollable.
-    const dlUrl = `${getBaseUrl()}/server/files/gcodes/${encodedPath}`;
-    const resp = await fetch(dlUrl, {
-      headers: moonrakerHeaders(),
-      agent: agentFor(dlUrl),
-    });
-    if (!resp.ok) throw new Error(`Moonraker download failed: ${resp.status} ${await resp.text().catch(()=>"")}`);
-
-    const contentLength = parseInt(resp.headers.get("content-length") || "0");
-    fetchProgress = { active: true, bytesReceived: 0, bytesTotal: contentLength, status: "downloading", error: null, gcodeName: null };
-
-    // Download with progress — use arrayBuffer() (compatible with all Node.js versions)
-    const arrayBuf = await resp.arrayBuffer();
-    const buffer = Buffer.from(arrayBuf);
-    const received = buffer.length;
-    fetchProgress.bytesReceived = received;
-    fetchProgress.bytesTotal = contentLength || received;
-
-    const fileName = filePath.replace(/^.*\//, "");
-    const gcodeName = sliceAgent.saveGcodeFile(fileName, buffer);
-    fetchProgress = { active: false, bytesReceived: received, bytesTotal: contentLength || received, status: "done", error: null, gcodeName };
-    log("INFO", `AI Lab: fetched printer gcode: ${filePath} → ${gcodeName} (${(received/1024).toFixed(1)}KB)`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: true, gcode_name: gcodeName })});`);
-  } catch (e) {
-    fetchProgress = { active: false, bytesReceived: 0, bytesTotal: 0, status: "error", error: aiErrMsg(e), gcodeName: null };
-    log("ERROR", `AI Lab fetch_printer_gcode error: ${aiErrMsg(e)}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: aiErrMsg(e) })});`);
-  }
-});
-
-// Open gcode folder in system file explorer
-app.get("/api/ai/open_gcode_folder.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
-  const gcodeDir = (sliceAgent.GCODE_DIR && sliceAgent.GCODE_DIR()) || path.join(osAppData, "ai-lab", "gcode");
-  // Ensure directory exists
-  if (!fs.existsSync(gcodeDir)) fs.mkdirSync(gcodeDir, { recursive: true });
-  const err = await openPathExternally(gcodeDir);
-  res.type("application/javascript");
-  // Windows explorer always returns exit code 1 even on success — treat as success if directory exists
-  if (err && process.platform !== "win32") {
-    log("WARN", `open_gcode_folder failed: ${err.message}`);
-    res.send(`${cb}(${JSON.stringify({ ok: false, error: err.message })});`);
-  } else {
-    res.send(`${cb}(${JSON.stringify({ ok: true, path: gcodeDir })});`);
-  }
-});
-
-// ─── End AI Lab Endpoints ───
 
 app.post("/api/files/local", handleUploadWithConfirm);
 
@@ -1804,7 +1620,10 @@ function renderFallbackPage() {
 
 const server = http.createServer(app);
 
-const wss = new WebSocketServer({ server, path: "/websocket" });
+// Same Host/Origin policy as HTTP: a page on another site must not be able to
+// open this socket and send printer.gcode.script.
+const verifyClient = wsVerifyClient(() => printerConfig.allowedHosts, log);
+const wss = new WebSocketServer({ server, path: "/websocket", verifyClient });
 
 function handleWsConnection(ws) {
   bridgeWsClients.add(ws);
@@ -1902,9 +1721,13 @@ function handleWsConnection(ws) {
 wss.on("connection", handleWsConnection);
 
 loadConfig();
-sliceAgent.setAppDataDir(path.join(APPDATA_DIR, "ai-lab"));
-sliceAgent.setRawPathCache(new Map());
-sliceAgent.setLogFn(log);
+// Existing installs keep their converted files in the old ai-lab/gcode folder.
+gcodeConvert.setDataDir(path.join(APPDATA_DIR, "ai-lab"));
+gcodeConvert.setLogFn(log);
+if (spoolTracker.config().enabled) {
+  spoolTracker.start();
+  log("INFO", `Spoolman tracking enabled → ${spoolTracker.config().url}`);
+}
 log("INFO", `BambuStudio Bridge v${BRIDGE_VERSION} starting on port ${DEFAULT_PORT}`);
 if (printerConfig.upstream) log("INFO", `Cascade mode: forwarding to upstream bridge ${printerConfig.upstream}`);
 log("INFO", `Web dir: ${WEB_DIR}`);
@@ -1975,7 +1798,7 @@ server.listen(DEFAULT_PORT, listenHost, async () => {
 // (print_host = http://127.0.0.1:13628) continues to work unchanged.
 if (listenHost !== "127.0.0.1" && listenHost !== "0.0.0.0") {
   const loopbackServer = http.createServer(app);
-  const wssLoopback = new WebSocketServer({ server: loopbackServer, path: "/websocket" });
+  const wssLoopback = new WebSocketServer({ server: loopbackServer, path: "/websocket", verifyClient });
   wssLoopback.on("connection", handleWsConnection);
   loopbackServer.listen(DEFAULT_PORT, "127.0.0.1", () => {
     log("INFO", `Loopback listener on http://127.0.0.1:${DEFAULT_PORT} (local access)`);

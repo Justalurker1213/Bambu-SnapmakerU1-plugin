@@ -226,25 +226,19 @@ $form.Add_FormClosing({
 `;
 }
 
-function buildLinuxDialogScript(initData) {
+// zenity is run directly with an argument array (no shell), so filenames and
+// filament labels need no shell escaping. --text is Pango markup, though, so
+// <, > and & are escaped to keep odd filenames from breaking the dialog.
+function buildLinuxDialogArgs(initData) {
   const { filename, filaments } = initData;
+  const markup = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
-  const safeFilename = filename.replace(/["\\$`]/g, "");
-  let cmd = `zenity --title="Print Confirmation" --text="<b>Confirm Print</b>\\n${safeFilename}" --forms`;
-
-  for (let i = 0; i < filaments.length; i++) {
-    const f = filaments[i];
-    const safeLabel = f.label.replace(/["\\$`]/g, "");
-    const state = f.exist ? "Loaded" : "Empty";
-    cmd += ` --add-check="Extruder ${i + 1}: ${safeLabel} [${state}]"`;
-  }
-
-  cmd += ` --add-check="Auto Bed Leveling"`;
-  cmd += ` --add-check="Flow Calibration"`;
-  cmd += ` --add-check="Timelapse"`;
-  cmd += ` --separator="|"`;
-
-  return cmd;
+  const args = ["--title=Print Confirmation", `--text=<b>Confirm Print</b>\n${markup(filename)}`, "--forms"];
+  filaments.forEach((f, i) => {
+    args.push(`--add-check=Extruder ${i + 1}: ${f.label} [${f.exist ? "Loaded" : "Empty"}]`);
+  });
+  args.push("--add-check=Auto Bed Leveling", "--add-check=Flow Calibration", "--add-check=Timelapse", "--separator=|");
+  return args;
 }
 
 async function showWindowsDialog(initData) {
@@ -300,10 +294,10 @@ async function showLinuxDialog(initData) {
     return null;
   }
 
-  const cmd = buildLinuxDialogScript(initData);
+  const args = buildLinuxDialogArgs(initData);
 
   return new Promise((resolve) => {
-    const child = execFile("sh", ["-c", cmd], { timeout: 300000 }, (error, stdout) => {
+    const child = execFile("zenity", args, { timeout: 300000 }, (error, stdout) => {
       if (activeDialogProc === child) activeDialogProc = null;
       if (error) {
         resolve(null);
@@ -362,4 +356,4 @@ async function showPrintDialog(filename, baseUrl, apikey) {
   }
 }
 
-module.exports = { showPrintDialog, cancelActiveDialog };
+module.exports = { showPrintDialog, cancelActiveDialog, buildLinuxDialogArgs };

@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spoolman · BambuStudio Bridge</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:system-ui,-apple-system,sans-serif;background:#1a1a2e;color:#e0e0e0;margin:0;padding:24px 16px}
+main{max-width:720px;margin:0 auto}
+h1{color:#0f8bff;font-size:22px;margin:0 0 4px}
+h2{font-size:15px;color:#aaa;margin:0 0 12px;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.sub{color:#888;font-size:13px;margin:0 0 20px}
+.card{background:#16213e;border-radius:12px;padding:20px;margin-bottom:16px;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+label{display:block;font-size:13px;color:#aaa;margin-bottom:4px}
+input[type=text],select{width:100%;padding:9px 11px;border:1px solid #333;border-radius:8px;background:#0d1117;color:#e0e0e0;font-size:14px}
+input[type=text]:focus,select:focus{outline:none;border-color:#0f8bff}
+.row{display:flex;gap:8px;align-items:center}
+.row > *{flex:1}
+.row > .shrink{flex:0 0 auto}
+button{padding:9px 16px;border:none;border-radius:8px;background:#0f8bff;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+button.secondary{background:#2a3555}
+button:disabled{opacity:.5;cursor:not-allowed}
+.check{display:flex;align-items:center;gap:8px;font-size:14px;color:#ccc;margin:12px 0 0}
+.tool{display:grid;grid-template-columns:110px 1fr;gap:12px;align-items:center;padding:10px 0;border-top:1px solid #243052}
+.tool:first-of-type{border-top:none}
+.tool .name{font-weight:600}
+.tool .loaded{font-size:12px;color:#888;margin-top:2px}
+.swatch{display:inline-block;width:12px;height:12px;border-radius:3px;border:1px solid #555;vertical-align:middle;margin-right:6px}
+.msg{font-size:13px;margin-top:10px;min-height:18px}
+.ok{color:#4caf50}.err{color:#f44336}.warn{color:#ff9800}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 4px;border-bottom:1px solid #243052;vertical-align:top}
+th{color:#888;font-weight:500}
+.muted{color:#777}
+a{color:#0f8bff}
+</style>
+</head>
+<body>
+<main>
+  <h1>Spoolman</h1>
+  <p class="sub">The Bridge records filament used by each U1 toolhead in <a href="https://github.com/Donkie/Spoolman" target="_blank" rel="noopener">Spoolman</a> when a print finishes. Cancelled prints are prorated. <a href="/">← Back to Bridge</a></p>
+
+  <section class="card">
+    <h2>Connection</h2>
+    <label for="url">Spoolman URL</label>
+    <div class="row">
+      <input id="url" type="text" placeholder="http://192.168.1.50:7912" autocomplete="off">
+      <button class="secondary shrink" id="testBtn">Test</button>
+    </div>
+    <label class="check"><input type="checkbox" id="enabled"> Record filament usage in Spoolman</label>
+    <label class="check"><input type="checkbox" id="autoTrack"> Also track prints started from the printer screen or Snapmaker app</label>
+    <div class="row" style="margin-top:14px"><button class="shrink" id="saveBtn">Save</button><div class="msg" id="connMsg"></div></div>
+  </section>
+
+  <section class="card">
+    <h2>Spool on each toolhead</h2>
+    <div id="tools"></div>
+    <div class="msg" id="toolMsg"></div>
+  </section>
+
+  <section class="card">
+    <h2>Current job</h2>
+    <div id="job" class="muted">No print being tracked.</div>
+  </section>
+
+  <section class="card">
+    <h2>Recent usage</h2>
+    <div id="history" class="muted">Nothing recorded yet.</div>
+  </section>
+</main>
+
+<script>
+var TOOL_COUNT = 4;
+var state = null, spools = [], loaded = {};
+
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+function setMsg(el, text, cls) { el.textContent = text || ""; el.className = "msg " + (cls || ""); }
+function mm(v) { return v >= 1000 ? (v / 1000).toFixed(2) + " m" : Math.round(v) + " mm"; }
+
+// JSONP: BambuStudio's built-in browser blocks fetch/XHR but allows <script> loads.
+var _cbSeq = 0;
+function api(name, params) {
+  return new Promise(function (resolve, reject) {
+    var cb = "__spool_cb" + (++_cbSeq);
+    var qs = ["cb=" + cb];
+    Object.keys(params || {}).forEach(function (k) {
+      if (params[k] !== undefined && params[k] !== null) qs.push(encodeURIComponent(k) + "=" + encodeURIComponent(params[k]));
+    });
+    var s = document.createElement("script");
+    var timer = setTimeout(function () { done(); reject(new Error("Bridge did not respond")); }, 15000);
+    function done() { clearTimeout(timer); delete window[cb]; s.remove(); }
+    window[cb] = function (j) { done(); if (j && j.error) reject(new Error(j.error)); else resolve(j); };
+    s.onerror = function () { done(); reject(new Error("Bridge request failed")); };
+    s.src = "/api/bridge/spoolman/" + name + ".js?" + qs.join("&");
+    document.body.appendChild(s);
+  });
+}
+
+function spoolLabel(s) {
+  var parts = ["#" + s.id, s.name];
+  if (s.remaining_weight != null) parts.push(s.remaining_weight + " g left");
+  if (s.location) parts.push(s.location);
+  return parts.join(" · ");
+}
+
+function renderTools() {
+  var assigned = (state && state.config.tools) || {};
+  var html = "";
+  for (var t = 0; t < TOOL_COUNT; t++) {
+    var opts = '<option value="">— none —</option>';
+    var found = false;
+    spools.forEach(function (s) {
+      var sel = String(assigned[t]) === String(s.id);
+      if (sel) found = true;
+      opts += '<option value="' + s.id + '"' + (sel ? " selected" : "") + ">" + esc(spoolLabel(s)) + "</option>";
+    });
+    if (assigned[t] && !found) opts += '<option value="' + esc(assigned[t]) + '" selected>#' + esc(assigned[t]) + " (not in list — archived?)</option>";
+    var spool = spools.filter(function (s) { return String(s.id) === String(assigned[t]); })[0];
+    var sw = spool && spool.color ? '<span class="swatch" style="background:' + esc(spool.color) + '"></span>' : "";
+    var l = loaded[t];
+    html += '<div class="tool"><div><div class="name">' + sw + "Toolhead " + (t + 1) + '</div>' +
+      (l ? '<div class="loaded">Printer: ' + esc(l) + "</div>" : "") +
+      '</div><select data-tool="' + t + '">' + opts + "</select></div>";
+  }
+  $("tools").innerHTML = html;
+  Array.prototype.forEach.call($("tools").querySelectorAll("select"), function (sel) {
+    sel.onchange = function () {
+      api("assign", { tool: sel.dataset.tool, spool_id: sel.value || "" })
+        .then(function (s) { state = s; renderTools(); setMsg($("toolMsg"), "Saved", "ok"); })
+        .catch(function (e) { setMsg($("toolMsg"), e.message, "err"); });
+    };
+  });
+}
+
+function usageCells(usage) {
+  var keys = Object.keys(usage || {});
+  if (!keys.length) return '<span class="muted">—</span>';
+  return keys.map(function (t) { return "T" + (Number(t) + 1) + ": " + mm(usage[t]); }).join("<br>");
+}
+
+function renderStatus() {
+  var c = state.config;
+  if (document.activeElement !== $("url")) $("url").value = c.url || "";
+  $("enabled").checked = c.enabled;
+  $("autoTrack").checked = c.autoTrack;
+
+  var warn = "";
+  if (state.moonrakerHasSpoolman) warn = '<p class="warn">The printer\'s Moonraker has its own Spoolman integration, so the Bridge skips reporting to avoid counting twice.</p>';
+  if (state.pending) warn += '<p class="warn">' + state.pending + " usage report(s) waiting to reach Spoolman" + (state.lastError ? " — " + esc(state.lastError) : "") + ".</p>";
+
+  var j = state.job;
+  $("job").innerHTML = warn + (j
+    ? "<b>" + esc(j.filename) + "</b><br>Planned: " + usageCells(j.perTool) +
+      '<br><span class="muted">Started ' + new Date(j.startedAt).toLocaleString() + (j.source === "printer" ? " · picked up from printer" : "") + "</span>" +
+      '<br><button class="secondary" style="margin-top:8px" id="clearJob">Stop tracking this job</button>'
+    : '<span class="muted">No print being tracked.</span>');
+  if (j) $("clearJob").onclick = function () { api("clear_job").then(function (s) { state = s; renderStatus(); }); };
+
+  var h = state.history || [];
+  $("history").innerHTML = h.length
+    ? "<table><tr><th>Print</th><th>Result</th><th>Used</th><th>Spools</th></tr>" + h.map(function (e) {
+        var spoolsCell = Object.keys(e.reported || {}).map(function (t) { return "T" + (Number(t) + 1) + " → #" + e.reported[t].spoolId; }).join("<br>");
+        if (e.skipped && e.skipped.length) spoolsCell += (spoolsCell ? "<br>" : "") + '<span class="warn">unassigned: ' + e.skipped.map(function (t) { return "T" + (t + 1); }).join(", ") + "</span>";
+        if (e.note) spoolsCell = '<span class="muted">' + esc(e.note) + "</span>";
+        return "<tr><td>" + esc(e.filename) + '<br><span class="muted">' + new Date(e.finishedAt).toLocaleString() + "</span></td><td>" + esc(e.state) + "</td><td>" + usageCells(e.usage) + "</td><td>" + (spoolsCell || "—") + "</td></tr>";
+      }).join("") + "</table>"
+    : '<span class="muted">Nothing recorded yet.</span>';
+}
+
+function loadSpools() {
+  if (!state.config.url) { spools = []; renderTools(); return Promise.resolve(); }
+  return api("spools")
+    .then(function (d) { spools = d.spools || []; setMsg($("toolMsg"), ""); renderTools(); })
+    .catch(function (e) { spools = []; renderTools(); setMsg($("toolMsg"), "Could not load spools: " + e.message, "err"); });
+}
+
+// Best effort: show what the printer reports loaded on each toolhead.
+function loadPrinterFilaments() {
+  return new Promise(function (resolve) {
+    var cb = "__spool_pt" + (++_cbSeq), s = document.createElement("script");
+    window[cb] = function (j) { delete window[cb]; s.remove(); resolve(j || {}); };
+    s.onerror = function () { delete window[cb]; s.remove(); resolve({}); };
+    s.src = "/api/bridge/proxy.js?cb=" + cb + "&path=" + encodeURIComponent("/server/files/config/snapmaker/print_task.json");
+    document.body.appendChild(s);
+  }).then(function (t) {
+    var types = t.filament_type || [], subs = t.filament_sub_type || [], exist = t.filament_exist || [];
+    for (var i = 0; i < TOOL_COUNT; i++) {
+      if (exist[i] === false) loaded[i] = "empty";
+      else if (types[i]) loaded[i] = types[i] + (subs[i] ? " " + subs[i] : "");
+    }
+    renderTools();
+  }).catch(function () {});
+}
+
+function refresh() {
+  return api("status").then(function (s) { state = s; renderStatus(); });
+}
+
+$("testBtn").onclick = function () {
+  setMsg($("connMsg"), "Testing…");
+  api("test", { url: $("url").value.trim() })
+    .then(function (r) { r.ok ? setMsg($("connMsg"), "Connected" + (r.version ? " (Spoolman " + r.version + ")" : ""), "ok") : setMsg($("connMsg"), r.error, "err"); })
+    .catch(function (e) { setMsg($("connMsg"), e.message, "err"); });
+};
+
+$("saveBtn").onclick = function () {
+  api("config", { url: $("url").value.trim(), enabled: $("enabled").checked ? 1 : 0, autoTrack: $("autoTrack").checked ? 1 : 0 })
+    .then(function (s) { state = s; renderStatus(); setMsg($("connMsg"), "Saved", "ok"); return loadSpools(); })
+    .catch(function (e) { setMsg($("connMsg"), e.message, "err"); });
+};
+
+refresh().then(function () { renderTools(); loadSpools(); loadPrinterFilaments(); });
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>

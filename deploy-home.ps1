@@ -14,7 +14,8 @@ Write-Host "== Deploy home Bridge ==" -ForegroundColor Cyan
 Write-Host "Target: $dst"
 
 # 0. Sanity checks
-foreach ($f in @("server.js","netUtils.js","dialog.js","aiClient.js","slice_agent.js","package.json","watchdog.ps1")) {
+$bridgeFiles = @("server.js","netUtils.js","security.js","spoolman.js","dialog.js","gcode_convert.js","package.json","watchdog.ps1")
+foreach ($f in $bridgeFiles) {
     if (-not (Test-Path (Join-Path $srcBn $f))) { throw "Missing source: $srcBn\$f" }
 }
 if (-not (Test-Path (Join-Path $srcWeb "webui.html"))) { throw "Missing source: $srcWeb\webui.html" }
@@ -24,7 +25,7 @@ if (-not $zip) { throw "Release zip not found in project root" }
 Write-Host "Release: $($zip.Name)"
 
 # 1. Copy bridge-node files
-Copy-Item (Join-Path $srcBn "server.js"),(Join-Path $srcBn "netUtils.js"),(Join-Path $srcBn "dialog.js"),(Join-Path $srcBn "aiClient.js"),(Join-Path $srcBn "slice_agent.js"),(Join-Path $srcBn "package.json"),(Join-Path $srcBn "watchdog.ps1") $dst -Force
+Copy-Item ($bridgeFiles | ForEach-Object { Join-Path $srcBn $_ }) $dst -Force
 Write-Host "[OK] bridge-node files copied" -ForegroundColor Green
 
 # 1b. Sync node dependencies (v5.47.0: compression is a new runtime dep —
@@ -40,9 +41,11 @@ if ($LASTEXITCODE -ne 0 -or -not $depChanged) {
     Write-Host "[OK] node dependencies up to date" -ForegroundColor Green
 }
 
-# 2. Copy webui.html
-Copy-Item (Join-Path $srcWeb "webui.html") (Join-Path $dst "web\webui.html") -Force
-Write-Host "[OK] webui.html copied" -ForegroundColor Green
+# 2. Copy web UI pages
+foreach ($f in @("webui.html","spoolman.html","device_extras.js","gcvt.js","gcvt.css")) {
+    Copy-Item (Join-Path $srcWeb $f) (Join-Path $dst "web\$f") -Force
+}
+Write-Host "[OK] web UI files copied" -ForegroundColor Green
 
 # 3. Deploy new zip, remove all older zips
 Copy-Item $zip.FullName (Join-Path $dst "web\dist\") -Force
