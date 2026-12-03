@@ -4,13 +4,36 @@
 # background with its output shown live; settings are written through
 # bridge-node\setup-wizard.js helper commands. Windows PowerShell 5.1 compatible.
 
+# Anything that goes wrong is written here and shown in a message box, instead
+# of the window silently closing.
+$script:DiagLog = Join-Path $env:TEMP "snapmaker-u1-installer.log"
+function Write-Diag([string]$msg) {
+    try { Add-Content -Path $script:DiagLog -Value ("{0:HH:mm:ss}  {1}" -f (Get-Date), $msg) } catch { }
+}
+trap {
+    $err = $_
+    Write-Diag ("ERROR: " + $err.Exception.Message + "`r`n" + $err.InvocationInfo.PositionMessage + "`r`n" + $err.ScriptStackTrace)
+    try {
+        Add-Type -AssemblyName System.Windows.Forms
+        [System.Windows.Forms.MessageBox]::Show(
+            "The installer hit an error and has to close:`r`n`r`n$($err.Exception.Message)`r`n`r`nDetails were saved to:`r`n$script:DiagLog`r`n`r`nYou can use install-console.bat instead.",
+            "Snapmaker U1 Installer", "OK", "Error") | Out-Null
+    } catch { }
+    exit 1
+}
+Write-Diag "---- install-gui.ps1 started (PowerShell $($PSVersionTable.PSVersion), from $PSScriptRoot)"
+
 # ---- Run elevated (BambuStudio lives in Program Files) -------------------------
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Diag "Not elevated - asking for administrator rights"
     try {
-        Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList @(
-            "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", "`"$PSCommandPath`"")
+        # Hide the console with powershell.exe's own -WindowStyle switch. Start-Process
+        # -WindowStyle Hidden would make Windows hide the first window the new
+        # process shows - which is the installer window itself.
+        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$PSCommandPath`""
     } catch {
+        Write-Diag "Elevation declined or failed: $($_.Exception.Message)"
         Add-Type -AssemblyName System.Windows.Forms
         [System.Windows.Forms.MessageBox]::Show("The installer needs administrator rights to add profiles to BambuStudio.", "Snapmaker U1 Installer") | Out-Null
     }
@@ -22,9 +45,13 @@ Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 $pkgDir = $PSScriptRoot
+# Files unzipped from a download carry the "from the internet" mark, which can
+# make Windows block the scripts the installer runs. Clear it for this folder.
+try { Get-ChildItem -Path $pkgDir -Recurse -File | Unblock-File -ErrorAction SilentlyContinue } catch { }
 Import-Module "$pkgDir\install-common.psm1"
+Write-Diag "Elevated; module loaded"
 Set-InstallerUnattended -AllowNodeDownload $true   # never block on console prompts
-$Version = "5.49.0"
+$Version = "5.49.1"
 
 # ---- State ----------------------------------------------------------------------
 $state = @{
@@ -589,4 +616,10 @@ $rbSearch.Checked = $true; $rbLocal.Checked = $true
 Update-PrinterMode; Set-SpoolCombos @() $null; Update-SpoolEnabled
 $timer.Start()
 Show-Page 0
+Write-Diag "Window ready (BambuStudio detected at: $detected)"
+# Show and activate explicitly before the message loop: if Windows swallows the
+# first show (window started hidden), Run() shows it again.
+$form.Show()
+$form.Activate()
 [System.Windows.Forms.Application]::Run($form)
+Write-Diag "Window closed"
