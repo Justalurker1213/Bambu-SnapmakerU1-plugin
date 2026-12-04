@@ -233,6 +233,14 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .upl-bar.indet .upl-fill{width:35%!important;position:absolute;animation:uplindet 1.2s ease-in-out infinite}
 .upl-detail{font-size:12px;color:#999;margin-top:6px;display:flex;justify-content:space-between}
 .upl-err{font-size:13px;color:#f88;margin-top:4px;word-break:break-word}
+.ps-prog{padding:14px 22px;border-top:1px solid #333}
+.ps-head{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.ps-head .upl-spinner{width:18px;height:18px;border-width:2px}
+.ps-label{font-size:14px;font-weight:600;flex:1}
+.ps-steps{display:flex;gap:4px;margin-top:10px}
+.ps-steps span{flex:1;font-size:11px;color:#666;text-align:center;padding-top:5px;border-top:3px solid #333}
+.ps-steps span.done{color:#4caf50;border-top-color:#4caf50}
+.ps-steps span.active{color:#e0e0e0;border-top-color:#2196f3;font-weight:600}
 @keyframes uplspin{to{transform:rotate(360deg)}}
 @keyframes uplindet{0%{left:-35%}100%{left:100%}}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.sidebar{width:88px}.sidebar-top .logo{width:40px;height:40px}.nav-item{width:62px;height:52px;gap:0;font-size:0}.nav-item span{display:none}.nav-item svg{width:28px;height:28px}}
@@ -242,7 +250,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .bridge-offline-bar button{background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:4px 12px;cursor:pointer;font-size:12px;white-space:nowrap}
 .bridge-offline-bar button:hover{background:rgba(255,255,255,0.35)}
 </style>
-<link rel="stylesheet" href="gcvt.css?v=5.51.0">
+<link rel="stylesheet" href="gcvt.css?v=5.52.0">
 </head>
 <body>
 <div class="bridge-offline-bar" id="offlineBar">
@@ -673,7 +681,8 @@ detecting:'Detecting...',cam_off:'Camera off',cam_unavail:'Camera unavailable',
 confirm_print:'Confirm Print',filament_sel:'Filament Selection',print_options:'Print Options',
 auto_level:'Auto Bed Leveling',flow_calibrate:'Flow Calibration',timelapse:'Timelapse',
 cancel:'Cancel',start_print:'\u25B6 Start Print',
-upl_title:'Sending to Printer',upl_receiving:'Receiving from slicer...',upl_processing:'Preparing G-code...',upl_uploading:'Uploading to printer...',upl_loading:'Loading print details...',upl_done:'Upload complete',upl_failed:'Upload failed',upl_hide:'Hide',upl_close:'Close',upl_slow:'Still waiting on the printer. You can hide this; the print dialog will open when ready.',
+upl_title:'Sending to Printer',ps_sending:'Sending to bridge...',ps_plate:'Applying build plate',ps_mapping:'Setting filament mapping',ps_options:'Setting print options',ps_starting:'Starting print',ps_done:'Print started',ps_failed:'Could not start print',
+ps_s_plate:'Plate',ps_s_mapping:'Filament',ps_s_options:'Options',ps_s_starting:'Start',ps_plate_check:'Checking G-code...',ps_plate_read:'Reading G-code from printer',ps_plate_apply:'Updating temperatures and Z offset',ps_plate_upload:'Uploading updated G-code',ps_map_detail:'Slicer filament {a} \u2192 toolhead {b}',ps_used:'Using toolheads {a}',ps_waiting:'Waiting for printer to respond',upl_receiving:'Receiving from slicer...',upl_processing:'Preparing G-code...',upl_uploading:'Uploading to printer...',upl_loading:'Loading print details...',upl_done:'Upload complete',upl_failed:'Upload failed',upl_hide:'Hide',upl_close:'Close',upl_slow:'Still waiting on the printer. You can hide this; the print dialog will open when ready.',
 loaded:'Loaded',empty:'Empty',extruder_n:'Extruder',
 start:'Start',pause:'Pause',resume:'Resume',stop:'Stop',
 idle:'Idle',printing:'Printing',paused:'Paused',complete:'Complete',cancelled:'Cancelled',error:'Error',
@@ -726,7 +735,7 @@ function switchTab(tab){
   $('spools-content').style.display=tab==='spools'?'block':'none';
   if(tab==='spools'){var fr=$('spoolsFrame');if(!fr.src||fr.src.indexOf('/spoolman')<0)fr.src='/spoolman?embedded=1';}
   if(tab==='debug') loadDebugLogs();
-  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.51.0';checkUpdate();}
+  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.52.0';checkUpdate();}
   if(tab==='gcvt') gcvtInit();
 }
 
@@ -1005,7 +1014,7 @@ candidates.sort(function(a,b){if(a.assigned!==b.assigned)return a.assigned?1:-1;
 if(candidates.length>0){filamentMap[i]=candidates[0].idx;assigned[candidates[0].idx]=true;}
 }
 }
-var html='<div class="modal-overlay" id="printModal" onclick="if(event.target===this)closePrintModal(true)">';
+var html='<div class="modal-overlay" id="printModal" onclick="if(event.target===this&&!psBusy)closePrintModal(true)">';
 html+='<div class="modal modal-dark">';
 html+='<h2>'+t('confirm_print')+'</h2>';
 html+='<div class="modal-body">';
@@ -1162,10 +1171,95 @@ refreshMapStatus();
 }
 
 function closePrintModal(cancel){
+if(psTimer){clearInterval(psTimer);psTimer=null;}psBusy=false;
 var m=document.getElementById('printModal');
 if(m)m.remove();
 if(cancel&&pendingFilePath)bridgePOST('/api/bridge/cancel_pending',null);
 pendingFilePath='';
+}
+
+// ── Start Print progress inside the Confirm Print dialog (bridge print_start_progress events) ──
+var psBusy=false,psState=null,psStageT0=0,psTimer=null,psSteps=[];
+function psOnOffList(){
+var o=[];
+var lv=document.getElementById('optLevel'),fl=document.getElementById('optFlow'),tl=document.getElementById('optTimelapse');
+o.push(t('auto_level')+': '+(lv&&lv.checked?t('on'):t('off')));
+o.push(t('flow_calibrate')+': '+(fl&&fl.checked?t('on'):t('off')));
+if(tl&&tl.checked)o.push(t('timelapse')+': '+t('on'));
+return o.join(' \u00B7 ');
+}
+function psShow(steps){
+psBusy=true;psFinished=false;psSteps=steps;psState={stage:'sending',step:0,steps:steps.length,frac:0};psStageT0=Date.now();
+var m=document.getElementById('printModal');if(!m)return;
+var acts=m.querySelector('.modal-actions');if(acts)acts.style.display='none';
+m.querySelectorAll('.modal-body input,.modal-body select,.modal-body .modal-map-row').forEach(function(e){e.disabled=true;e.style.pointerEvents='none';});
+var old=document.getElementById('psProg');if(old)old.remove();
+var h='<div class="ps-prog" id="psProg"><div class="ps-head"><div class="upl-spinner" id="psIcon"></div><div class="ps-label" id="psLabel"></div><span class="upl-detail" id="psPct" style="margin:0"></span></div>';
+h+='<div class="upl-bar"><div class="upl-fill" id="psFill" style="width:0"></div></div>';
+h+='<div class="upl-detail"><span id="psDetail"></span><span id="psTime"></span></div>';
+h+='<div class="ps-steps" id="psStepBar">'+steps.map(function(s){return '<span data-s="'+s+'">'+t('ps_s_'+s)+'</span>';}).join('')+'</div>';
+h+='<div class="upl-err" id="psErr" style="display:none"></div></div>';
+var modal=m.querySelector('.modal');modal.insertAdjacentHTML('beforeend',h);
+modal.scrollTop=modal.scrollHeight;
+if(psTimer)clearInterval(psTimer);psTimer=setInterval(psRender,1000);
+psRender();
+}
+function onPrintStartProgress(d){
+if(!psBusy||!d)return;
+if(d.stage!==psState.stage)psStageT0=Date.now();
+psState=d;
+if(d.stage==='done')psFinish(true);
+else if(d.stage==='failed')psFinish(false,d.error);
+else psRender();
+}
+function psRender(){
+var el=function(id){return document.getElementById(id);};
+if(!psBusy||!el('psProg'))return;
+var st=psState,stage=st.stage,steps=psSteps.length||1;
+var label=t('ps_'+stage)||stage,detail='';
+if(stage==='plate'){
+var sel=document.getElementById('optPlate');if(sel&&sel.selectedIndex>=0)label+=': '+sel.options[sel.selectedIndex].text.replace(/\s*\(bed[^)]*\)\s*$/,'');
+detail=st.detail==='read'?t('ps_plate_read'):st.detail==='apply'?t('ps_plate_apply'):st.detail==='upload'?t('ps_plate_upload'):t('ps_plate_check');
+if((st.detail==='read'||st.detail==='upload')&&st.total>0)detail+=' \u2014 '+fmtMB(st.received||0)+' / '+fmtMB(st.total);
+}else if(stage==='mapping'&&st.detail){
+var mm=String(st.detail).match(/^(\d+)>(\d+)$/),mu=String(st.detail).match(/^used:(.*)$/);
+if(mm)detail=t('ps_map_detail').replace('{a}',mm[1]).replace('{b}',mm[2]);else if(mu)detail=t('ps_used').replace('{a}',mu[1]);
+}else if(stage==='options')detail=psOnOffList();
+else if(stage==='starting')detail=t('ps_waiting');
+var idx=psSteps.indexOf(stage);
+var pct=stage==='done'?100:stage==='sending'?2:Math.round(((Math.max(0,idx)+(st.frac||0))/steps)*100);
+// "starting" has no measurable progress: creep toward the end of its slice so the bar visibly moves
+if(stage==='starting'){var secs=(Date.now()-psStageT0)/1000;pct=Math.round(((steps-1)+Math.min(0.9,secs/(secs+5)))/steps*100);}
+el('psLabel').textContent=label;
+el('psDetail').textContent=detail;
+el('psFill').style.width=pct+'%';
+el('psPct').textContent=pct+'%';
+var secs2=Math.floor((Date.now()-psStageT0)/1000);
+el('psTime').textContent=(stage!=='done'&&stage!=='failed'&&secs2>=2)?secs2+'s':'';
+var bar=el('psStepBar');
+if(bar)bar.querySelectorAll('span').forEach(function(sp,i){var cls=stage==='done'||i<idx?'done':i===idx?'active':'';sp.className=cls;});
+}
+var psFinished=false;
+function psFinish(ok,err){
+if(!psBusy||psFinished)return;
+psFinished=true;
+if(psTimer){clearInterval(psTimer);psTimer=null;}
+if(ok){
+psState={stage:'done',frac:1};psRender();
+var ic=document.getElementById('psIcon');if(ic)ic.outerHTML='<div class="upl-icon ok" id="psIcon" style="width:18px;height:18px;font-size:16px;line-height:18px">\u2713</div>';
+var lb=document.getElementById('psLabel');if(lb)lb.textContent=t('ps_done');
+setTimeout(function(){psBusy=false;closePrintModal();switchJobTab(0);},1200);
+}else{
+psBusy=false;
+var m=document.getElementById('printModal');
+var ic2=document.getElementById('psIcon');if(ic2)ic2.outerHTML='<div class="upl-icon err" id="psIcon" style="width:18px;height:18px;font-size:16px;line-height:18px">\u2715</div>';
+var lb2=document.getElementById('psLabel');if(lb2)lb2.textContent=t('ps_failed');
+var er=document.getElementById('psErr');if(er){er.style.display='block';er.textContent=err||'';}
+var tm=document.getElementById('psTime');if(tm)tm.textContent='';
+if(m){var acts=m.querySelector('.modal-actions');if(acts)acts.style.display='';
+m.querySelectorAll('.modal-body input,.modal-body select,.modal-body .modal-map-row').forEach(function(e){e.disabled=false;e.style.pointerEvents='';});}
+var btn=document.getElementById('btnDoPrint');if(btn){btn.disabled=false;btn.textContent=t('start_print');}
+}
 }
 
 function doPrint(){
@@ -1174,7 +1268,7 @@ var ps=D.print_stats||{};
 if(ps.state==='printing'||ps.state==='paused'){
 alert(t('printer_busy')+' ('+ps.state+')');return;
 }
-btn.disabled=true;btn.textContent=t('calibrating');
+btn.disabled=true;
 var opts={
 auto_bed_leveling:document.getElementById('optLevel').checked,
 flow_calibrate:document.getElementById('optFlow').checked,
@@ -1188,18 +1282,22 @@ var i=mapRowIdx[rr];
 mapTable.push([i,filamentMap[i]]);
 }
 console.log('[Print] opts:',JSON.stringify(opts),'filamentMap:',JSON.stringify(filamentMap),'mapTable:',JSON.stringify(mapTable),'pendingFilePath:',pendingFilePath);
+var steps=[];if(plateType)steps.push('plate');if(mapTable.length)steps.push('mapping');steps.push('options','starting');
+psShow(steps);
 bridgeGET('/api/bridge/pending_print',function(d){
 if(d&&d.filename){
 console.log('[Print] pending_print path, filename:',d.filename);
 bridgePOST('/api/bridge/confirm_print',Object.assign({},opts,{extruder_map_table:JSON.stringify(mapTable),plate_type:plateType}),function(r){
-if(r&&r.error){alert(t('print_failed')+': '+r.error);btn.disabled=false;btn.textContent=t('start_print');}
-else{closePrintModal();switchJobTab(0);}
+if(r&&r.error)psFinish(false,r.error);
+else if(!r)psFinish(false,t('print_failed'));
+else psFinish(true);
 });
 }else{
 console.log('[Print] start_local_print path, file:',pendingFilePath);
 bridgePOST('/api/bridge/start_print',{path:pendingFilePath,auto_bed_leveling:opts.auto_bed_leveling?1:0,flow_calibrate:opts.flow_calibrate?1:0,time_lapse_camera:opts.time_lapse_camera?1:0,extruder_map_table:JSON.stringify(mapTable),plate_type:plateType},function(r){
-if(r&&r.error){alert(t('print_failed')+': '+r.error);btn.disabled=false;btn.textContent=t('start_print');}
-else{closePrintModal();switchJobTab(0);}
+if(r&&r.error)psFinish(false,r.error);
+else if(!r)psFinish(false,t('print_failed'));
+else psFinish(true);
 });
 }
 });
@@ -1247,7 +1345,7 @@ if(ws&&ws.readyState<=1)return;
 try{
 ws=new WebSocket((location.protocol==='https:'?'wss:':'ws:')+'//'+location.host+'/websocket');
 ws.onopen=function(){console.log('[Bridge] WS connected');$('connStatus').textContent=t('online');_wsFailCount=0;showOfflineBar(false);ws.send(JSON.stringify({jsonrpc:"2.0",method:"printer.objects.subscribe",params:{objects:{toolhead:null,extruder:null,extruder1:null,extruder2:null,extruder3:null,heater_bed:null,print_stats:null,system_stats:null,display_status:null,fan:null,"fan_generic cavity_fan":null,"filament_feed left":null,"filament_feed right":null,filament_parameters:null,gcode_move:null,"led cavity_led":null,virtual_sdcard:null,motion_report:null,idle_timeout:null,machine_state_manager:null}},id:1}));bridgeGET('/api/bridge/pending_print',function(d){if(d&&d.filename)onPendingPrint(d.filename);else if(d&&d.upload&&d.upload.stage!=='done')showUploadModal(d.upload);});if(statusPollId)clearInterval(statusPollId);statusPollId=setInterval(queryStatus,2000);};
-ws.onmessage=function(e){try{var m=JSON.parse(e.data);if(m.method==='notify_status_update')upd(m.params[0]);if(m.method==='notify_proc_stat_update')updSys(m.params[0]);if(m.method==='notify_bridge_event'){var evt=m.params[0],data=m.params[1]||{};if(evt==='pending_print'&&data.filename)onPendingPrint(data.filename);if(evt==='upload_progress')showUploadModal(data);}if(m.result&&m.result.status)upd(m.result.status);if(m.id&&m.id===camRpcId){if(m.error){console.error('[Cam] RPC error:',m.error);showCamErr(t('cam_unavail'),'RPC: '+m.error.message);}else{console.log('[Cam] RPC ok, id='+m.id);}camRpcId=null;}}catch(err){console.error('[Bridge] WS message parse error:',err);}};
+ws.onmessage=function(e){try{var m=JSON.parse(e.data);if(m.method==='notify_status_update')upd(m.params[0]);if(m.method==='notify_proc_stat_update')updSys(m.params[0]);if(m.method==='notify_bridge_event'){var evt=m.params[0],data=m.params[1]||{};if(evt==='pending_print'&&data.filename)onPendingPrint(data.filename);if(evt==='upload_progress')showUploadModal(data);if(evt==='print_start_progress')onPrintStartProgress(data);}if(m.result&&m.result.status)upd(m.result.status);if(m.id&&m.id===camRpcId){if(m.error){console.error('[Cam] RPC error:',m.error);showCamErr(t('cam_unavail'),'RPC: '+m.error.message);}else{console.log('[Cam] RPC ok, id='+m.id);}camRpcId=null;}}catch(err){console.error('[Bridge] WS message parse error:',err);}};
 ws.onclose=function(){console.warn('[Bridge] WS closed, reconnecting in 3s');$('connStatus').textContent=t('reconnecting');_wsFailCount++;if(_wsFailCount>=3)showOfflineBar(true);if(statusPollId){clearInterval(statusPollId);statusPollId=null;}rt=setTimeout(connect,3000);};
 ws.onerror=function(e){console.error('[Bridge] WS error:',e);$('connStatus').textContent=t('ws_error');};
 }catch(e){_wsFailCount++;if(_wsFailCount>=3)showOfflineBar(true);rt=setTimeout(connect,3000);}
@@ -1530,8 +1628,8 @@ function applyPrinterConfig(){
 }
 
 </script>
-<script src="gcvt.js?v=5.51.0"></script>
-<script src="device_extras.js?v=5.51.0"></script>
+<script src="gcvt.js?v=5.52.0"></script>
+<script src="device_extras.js?v=5.52.0"></script>
 </body>
 </html>
 

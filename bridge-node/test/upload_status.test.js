@@ -68,3 +68,15 @@ test("progressStream yields the whole buffer and reports progress", async () => 
   assert.deepStrictEqual(seen.at(-1), [buf.length, buf.length]);
   assert.strictEqual(seen.length, 4);
 });
+
+test("custom activeStages: throttles within those stages, finished stages always sent", () => {
+  const { us, sent, tick } = harness({ activeStages: ["plate", "starting"], throttleMs: 250 });
+  const h = us.start({ stage: "plate" });
+  h.update({ frac: 0.1 });
+  assert.strictEqual(sent.length, 1, "throttled inside an active stage");
+  h.update({ stage: "starting" });
+  h.finish("done");
+  assert.deepStrictEqual(sent.map((s) => s.stage), ["plate", "starting", "done"]);
+  tick(30 * 1000);
+  assert.strictEqual(us.snapshot(), null);
+});
