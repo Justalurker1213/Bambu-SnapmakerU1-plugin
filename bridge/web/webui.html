@@ -250,7 +250,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .bridge-offline-bar button{background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:4px 12px;cursor:pointer;font-size:12px;white-space:nowrap}
 .bridge-offline-bar button:hover{background:rgba(255,255,255,0.35)}
 </style>
-<link rel="stylesheet" href="gcvt.css?v=5.52.0">
+<link rel="stylesheet" href="gcvt.css?v=5.52.1">
 </head>
 <body>
 <div class="bridge-offline-bar" id="offlineBar">
@@ -682,7 +682,7 @@ confirm_print:'Confirm Print',filament_sel:'Filament Selection',print_options:'P
 auto_level:'Auto Bed Leveling',flow_calibrate:'Flow Calibration',timelapse:'Timelapse',
 cancel:'Cancel',start_print:'\u25B6 Start Print',
 upl_title:'Sending to Printer',ps_sending:'Sending to bridge...',ps_plate:'Applying build plate',ps_mapping:'Setting filament mapping',ps_options:'Setting print options',ps_starting:'Starting print',ps_done:'Print started',ps_failed:'Could not start print',
-ps_s_plate:'Plate',ps_s_mapping:'Filament',ps_s_options:'Options',ps_s_starting:'Start',ps_plate_check:'Checking G-code...',ps_plate_read:'Reading G-code from printer',ps_plate_apply:'Updating temperatures and Z offset',ps_plate_upload:'Uploading updated G-code',ps_map_detail:'Slicer filament {a} \u2192 toolhead {b}',ps_used:'Using toolheads {a}',ps_waiting:'Waiting for printer to respond',upl_receiving:'Receiving from slicer...',upl_processing:'Preparing G-code...',upl_uploading:'Uploading to printer...',upl_loading:'Loading print details...',upl_done:'Upload complete',upl_failed:'Upload failed',upl_hide:'Hide',upl_close:'Close',upl_slow:'Still waiting on the printer. You can hide this; the print dialog will open when ready.',
+ps_s_plate:'Plate',ps_s_mapping:'Filament',ps_s_options:'Options',ps_s_starting:'Start',ps_plate_check:'Checking G-code...',ps_plate_read:'Reading G-code from printer',ps_plate_apply:'Updating temperatures and Z offset',ps_plate_upload:'Uploading updated G-code',ps_map_detail:'Filament {a} \u2192 toolhead {b}',ps_used:'Using toolheads {a}',ps_waiting:'Waiting for printer to respond',upl_receiving:'Receiving from slicer...',upl_processing:'Preparing G-code...',upl_uploading:'Uploading to printer...',upl_loading:'Loading print details...',upl_done:'Upload complete',upl_failed:'Upload failed',upl_hide:'Hide',upl_close:'Close',upl_slow:'Still waiting on the printer. You can hide this; the print dialog will open when ready.',
 loaded:'Loaded',empty:'Empty',extruder_n:'Extruder',
 start:'Start',pause:'Pause',resume:'Resume',stop:'Stop',
 idle:'Idle',printing:'Printing',paused:'Paused',complete:'Complete',cancelled:'Cancelled',error:'Error',
@@ -735,7 +735,7 @@ function switchTab(tab){
   $('spools-content').style.display=tab==='spools'?'block':'none';
   if(tab==='spools'){var fr=$('spoolsFrame');if(!fr.src||fr.src.indexOf('/spoolman')<0)fr.src='/spoolman?embedded=1';}
   if(tab==='debug') loadDebugLogs();
-  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.52.0';checkUpdate();}
+  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.52.1';checkUpdate();}
   if(tab==='gcvt') gcvtInit();
 }
 
@@ -1222,8 +1222,8 @@ var sel=document.getElementById('optPlate');if(sel&&sel.selectedIndex>=0)label+=
 detail=st.detail==='read'?t('ps_plate_read'):st.detail==='apply'?t('ps_plate_apply'):st.detail==='upload'?t('ps_plate_upload'):t('ps_plate_check');
 if((st.detail==='read'||st.detail==='upload')&&st.total>0)detail+=' \u2014 '+fmtMB(st.received||0)+' / '+fmtMB(st.total);
 }else if(stage==='mapping'&&st.detail){
-var mm=String(st.detail).match(/^(\d+)>(\d+)$/),mu=String(st.detail).match(/^used:(.*)$/);
-if(mm)detail=t('ps_map_detail').replace('{a}',mm[1]).replace('{b}',mm[2]);else if(mu)detail=t('ps_used').replace('{a}',mu[1]);
+var mm=String(st.detail).match(/^map:([\d>,]*);used:([\d,]*)$/);
+if(mm)detail=mm[1].split(',').map(function(p){var ab=p.split('>');return t('ps_map_detail').replace('{a}',ab[0]).replace('{b}',ab[1]);}).join(', ')+' \u00B7 '+t('ps_used').replace('{a}',mm[2]);
 }else if(stage==='options')detail=psOnOffList();
 else if(stage==='starting')detail=t('ps_waiting');
 var idx=psSteps.indexOf(stage);
@@ -1628,8 +1628,8 @@ function applyPrinterConfig(){
 }
 
 </script>
-<script src="gcvt.js?v=5.52.0"></script>
-<script src="device_extras.js?v=5.52.0"></script>
+<script src="gcvt.js?v=5.52.1"></script>
+<script src="device_extras.js?v=5.52.1"></script>
 </body>
 </html>
 
