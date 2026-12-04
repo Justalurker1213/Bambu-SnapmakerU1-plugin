@@ -18,7 +18,7 @@ const filamentSync = require("./filament_sync");
 const gcodeConvert = require("./gcode_convert");
 const { UploadStatus, progressStream } = require("./upload_status");
 
-const BRIDGE_VERSION = "5.51.0";
+const BRIDGE_VERSION = "5.52.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;
@@ -336,6 +336,9 @@ function notifyWebui(event, data = {}) {
 
 // Upload progress for the WebUI "Sending to printer…" dialog (upload_status.js)
 const uploadStatus = new UploadStatus({ notify: (state) => notifyWebui("upload_progress", state) });
+// Progress of the Confirm Print "Start Print" request (shown in the WebUI dialog instead of "Calibrating...")
+const PRINT_START_STAGES = ["plate", "mapping", "options", "starting"];
+const printStartStatus = new UploadStatus({ notify: (state) => notifyWebui("print_start_progress", state), activeStages: PRINT_START_STAGES });
 
 async function sendGcode(script) {
   return callMoonrakerJsonRpc("printer.gcode.script", { script });
@@ -377,19 +380,49 @@ async function startPrintWithOptions(filename, query, label) {
     log("WARN", `extruder_map_table ignored: ${e.message}`);
   }
   log("INFO", `${label}: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)} plate=${query.plate_type || "-"}`);
-  if (query.plate_type) await retargetPlate(filename, String(query.plate_type));
-  for (const [configExt, mapExt] of mapTable) {
-    await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
+
+  // Report each step to the WebUI (print_start_progress) so the dialog can show what's happening
+  const steps = [];
+  if (query.plate_type) steps.push("plate");
+  if (mapTable.length > 0) steps.push("mapping");
+  steps.push("options", "starting");
+  const prog = printStartStatus.start({ stage: steps[0], step: 1, steps: steps.length, filename, frac: 0 });
+  const go = (stage, extra = {}) =>
+    prog.update({ stage, step: steps.indexOf(stage) + 1, steps: steps.length, frac: 0, detail: "", received: 0, total: 0, ...extra });
+
+  try {
+    if (query.plate_type) {
+      go("plate", { detail: "check" });
+      await retargetPlate(filename, String(query.plate_type), (phase, done, total) => {
+        // read = first 30% of the step, upload = the rest
+        const f = total > 0 ? done / total : 0;
+        const frac = phase === "read" ? 0.3 * f : phase === "upload" ? 0.3 + 0.7 * f : 0.3;
+        prog.update({ detail: phase, frac, received: done || 0, total: total || 0 });
+      });
+    }
+    if (mapTable.length > 0) {
+      go("mapping", { detail: `${mapTable[0][0] + 1}>${mapTable[0][1] + 1}` });
+      for (let k = 0; k < mapTable.length; k++) {
+        const [configExt, mapExt] = mapTable[k];
+        prog.update({ frac: k / (mapTable.length + 1), detail: `${configExt + 1}>${mapExt + 1}` });
+        await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
+      }
+      const usedExtruders = [...new Set(mapTable.map(([, m]) => m))].sort((a, b) => a - b);
+      prog.update({ frac: mapTable.length / (mapTable.length + 1), detail: `used:${usedExtruders.map((e) => e + 1).join(",")}` });
+      await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(",")}`);
+    }
+    go("options", { detail: `${bedLevel}${flowCal}${timelapse}` });
+    await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
+    go("starting");
+    const result = await callMoonrakerJsonRpc("printer.print.start", { filename });
+    log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
+    prog.finish("done", { step: steps.length, frac: 1 });
+    spoolTracker.beginJob(filename, mapTable, "bridge"); // async; never blocks the print
+    return result;
+  } catch (e) {
+    prog.finish("failed", { error: e.message });
+    throw e;
   }
-  if (mapTable.length > 0) {
-    const usedExtruders = [...new Set(mapTable.map(([, m]) => m))].sort((a, b) => a - b);
-    await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(",")}`);
-  }
-  await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
-  const result = await callMoonrakerJsonRpc("printer.print.start", { filename });
-  log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
-  spoolTracker.beginJob(filename, mapTable, "bridge"); // async; never blocks the print
-  return result;
 }
 
 // ── G-code files on the printer: small cache + re-upload (plate re-targeting) ──
@@ -403,22 +436,37 @@ function cacheGcode(printerPath, buf) {
   while (gcodeCache.size > 2) gcodeCache.delete(gcodeCache.keys().next().value);
 }
 
-async function getPrinterGcode(printerPath) {
+async function getPrinterGcode(printerPath, onProgress) {
   if (gcodeCache.has(printerPath)) return gcodeCache.get(printerPath);
   const encoded = String(printerPath).split("/").map(encodeURIComponent).join("/");
   const r = await moonrakerFetch(`/server/files/gcodes/${encoded}`);
   if (!r.ok) throw new Error(`Couldn't read ${printerPath} from the printer (HTTP ${r.status})`);
-  const buf = Buffer.from(await r.arrayBuffer());
+  let buf;
+  if (onProgress && r.body && typeof r.body.on === "function") {
+    const total = parseInt(r.headers.get("content-length"), 10) || 0;
+    const chunks = [];
+    let got = 0;
+    for await (const c of r.body) {
+      chunks.push(c);
+      got += c.length;
+      onProgress(got, total);
+    }
+    buf = Buffer.concat(chunks);
+  } else {
+    buf = Buffer.from(await r.arrayBuffer());
+  }
   cacheGcode(printerPath, buf);
   return buf;
 }
 
-async function uploadGcodeToPrinter(printerPath, buf) {
+async function uploadGcodeToPrinter(printerPath, buf, onProgress) {
   const FD = require("form-data");
   const form = new FD();
   const dir = printerPath.includes("/") ? printerPath.slice(0, printerPath.lastIndexOf("/")) : "";
   if (dir) form.append("path", dir);
-  form.append("file", buf, { filename: printerPath.slice(printerPath.lastIndexOf("/") + 1) });
+  const name = printerPath.slice(printerPath.lastIndexOf("/") + 1);
+  if (onProgress) form.append("file", progressStream(buf, onProgress), { filename: name, knownLength: buf.length });
+  else form.append("file", buf, { filename: name });
   const url = `${getBaseUrl()}/server/files/upload`;
   const r = await fetch(url, { method: "POST", headers: { ...moonrakerHeaders(), ...form.getHeaders() }, body: form, agent: agentFor(url) });
   if (r.status !== 200 && r.status !== 201) throw new Error(`Re-upload failed: HTTP ${r.status}`);
@@ -429,12 +477,15 @@ async function uploadGcodeToPrinter(printerPath, buf) {
  * Re-target a G-code file on the printer to another build plate (see plate.js),
  * then remember the choice as the default for next time.
  */
-async function retargetPlate(printerPath, plateId) {
+async function retargetPlate(printerPath, plateId, onProgress) {
   if (!plateId) return;
-  const buf = await getPrinterGcode(printerPath);
+  // onProgress(phase, done, total): phase "read" (download), "apply", "upload"
+  const report = (phase) => (onProgress ? (done, total) => onProgress(phase, done, total) : undefined);
+  const buf = await getPrinterGcode(printerPath, report("read"));
+  if (onProgress) onProgress("apply", 0, 0);
   const result = plate.applyPlate(buf.toString("utf-8"), plateId);
   if (result.changed) {
-    await uploadGcodeToPrinter(printerPath, Buffer.from(result.content, "utf-8"));
+    await uploadGcodeToPrinter(printerPath, Buffer.from(result.content, "utf-8"), report("upload"));
     log("INFO", `Build plate: ${printerPath} re-targeted ${result.from} -> ${result.to}`);
   }
   if (printerConfig.plateType !== plateId) {

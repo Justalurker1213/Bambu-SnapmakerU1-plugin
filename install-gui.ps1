@@ -51,7 +51,7 @@ try { Get-ChildItem -Path $pkgDir -Recurse -File | Unblock-File -ErrorAction Sil
 Import-Module "$pkgDir\install-common.psm1"
 Write-Diag "Elevated; module loaded"
 Set-InstallerUnattended -AllowNodeDownload $true   # never block on console prompts
-$Version = "5.51.0"
+$Version = "5.52.0"
 
 # ---- State ----------------------------------------------------------------------
 $state = @{

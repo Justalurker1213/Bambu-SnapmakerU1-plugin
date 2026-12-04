@@ -12,13 +12,16 @@
  * Every state change is pushed to WebUI clients via `notify(state)`; progress
  * updates within the same stage are throttled. `snapshot()` lets a WebUI that
  * connects mid-upload (Device tab opened late, traps.md #52) catch up.
+ *
+ * Also reused for the Confirm Print "Start Print" steps (`activeStages` option).
  */
 const { Readable } = require("stream");
 
 const ACTIVE_STAGES = new Set(["receiving", "processing", "uploading"]);
 
 class UploadStatus {
-  constructor({ notify = () => {}, now = Date.now, throttleMs = 250, staleMs = 10 * 60 * 1000, keepFinishedMs = 20 * 1000 } = {}) {
+  constructor({ notify = () => {}, now = Date.now, throttleMs = 250, staleMs = 10 * 60 * 1000, keepFinishedMs = 20 * 1000, activeStages = ACTIVE_STAGES } = {}) {
+    this.active = new Set(activeStages);
     this.notify = notify;
     this.now = now;
     this.throttleMs = throttleMs;
@@ -46,7 +49,7 @@ class UploadStatus {
     if (!this.state || this.state.id !== id) return; // superseded by a newer upload
     const stageChanged = patch.stage && patch.stage !== this.state.stage;
     this.state = { ...this.state, ...patch, ts: this.now() };
-    this._send(stageChanged || !ACTIVE_STAGES.has(this.state.stage));
+    this._send(stageChanged || !this.active.has(this.state.stage));
   }
 
   _send(force) {
@@ -61,7 +64,7 @@ class UploadStatus {
     const s = this.state;
     if (!s) return null;
     const age = this.now() - s.ts;
-    if (ACTIVE_STAGES.has(s.stage)) return age < this.staleMs ? { ...s } : null;
+    if (this.active.has(s.stage)) return age < this.staleMs ? { ...s } : null;
     return age < this.keepFinishedMs ? { ...s } : null;
   }
 }
