@@ -16,8 +16,9 @@ const spoolman = require("./spoolman");
 const plate = require("./plate");
 const filamentSync = require("./filament_sync");
 const gcodeConvert = require("./gcode_convert");
+const { UploadStatus, progressStream } = require("./upload_status");
 
-const BRIDGE_VERSION = "5.50.0";
+const BRIDGE_VERSION = "5.51.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;
@@ -332,6 +333,9 @@ function notifyWebui(event, data = {}) {
     } catch (_) {}
   }
 }
+
+// Upload progress for the WebUI "Sending to printer…" dialog (upload_status.js)
+const uploadStatus = new UploadStatus({ notify: (state) => notifyWebui("upload_progress", state) });
 
 async function sendGcode(script) {
   return callMoonrakerJsonRpc("printer.gcode.script", { script });
@@ -739,7 +743,7 @@ app.get("/api/bridge/test_upstream.js", async (req, res) => {
 });
 
 app.get("/api/bridge/pending_print", (req, res) => {
-  res.json({ filename: pendingPrintFile });
+  res.json({ filename: pendingPrintFile, upload: uploadStatus.snapshot() });
 });
 
 app.get("/api/bridge/proxy.js", async (req, res) => {
@@ -842,7 +846,7 @@ app.post("/api/bridge/cancel_pending", (req, res) => {
 app.get("/api/bridge/pending_print.js", (req, res) => {
   const cb = req.query.cb || "callback";
   res.type("application/javascript");
-  res.send(`${cb}(${JSON.stringify({ filename: pendingPrintFile })});`);
+  res.send(`${cb}(${JSON.stringify({ filename: pendingPrintFile, upload: uploadStatus.snapshot() })});`);
 });
 
 app.get("/api/bridge/confirm_print.js", async (req, res) => {
@@ -1173,9 +1177,14 @@ async function handleUploadWithConfirm(req, res) {
   }
 
   let uploadedFiles = null;
+  const upload = uploadStatus.start({ total: parseInt(req.headers["content-length"], 10) || 0 });
   try {
     const formidable = require("formidable");
     const form = new formidable.IncomingForm({ maxFileSize: 500 * 1024 * 1024 });
+    form.on("fileBegin", (_name, f) => {
+      if (f && f.originalFilename) upload.update({ filename: f.originalFilename });
+    });
+    form.on("progress", (received, expected) => upload.update({ received, total: expected || 0 }));
     const [fields, files] = await new Promise((resolve, reject) => {
       form.parse(req, (err, fields, files) => {
         if (err) reject(err);
@@ -1187,11 +1196,13 @@ async function handleUploadWithConfirm(req, res) {
     const file = files.gcode?.[0] || files.file?.[0];
     if (!file) {
       log("WARN", `Upload has no file field, available keys: ${Object.keys(files).join(",")}`);
+      upload.finish("failed", { error: "No file in upload" });
       return res.status(400).json({ error: "no_file_field" });
     }
 
     const printFlag = String(fields.print?.[0] || "false").toLowerCase() === "true";
     log("INFO", `Upload file: ${file.originalFilename}, print_flag=${printFlag}`);
+    upload.update({ stage: "processing", filename: file.originalFilename, print: printFlag });
 
     let fileContent = fs.readFileSync(file.filepath);
     const isGcode = /\.gcode$/i.test(file.originalFilename);
@@ -1211,9 +1222,11 @@ async function handleUploadWithConfirm(req, res) {
     // only be consumed once, so the body is rebuilt per attempt. Moonraker
     // upload is idempotent (same filename overwrites), so a retry is safe.
     const uploadUrl = `${getBaseUrl()}/server/files/upload`;
+    upload.update({ stage: "uploading", received: 0, total: fileContent.length });
     const buildUpload = () => {
       const formData = new FD();
-      formData.append("file", fileContent, { filename: file.originalFilename });
+      const body = progressStream(fileContent, (sent, total) => upload.update({ received: sent, total }));
+      formData.append("file", body, { filename: file.originalFilename, knownLength: fileContent.length });
       return { formData, headers: { ...moonrakerHeaders(), ...formData.getHeaders() } };
     };
     let uploadResp;
@@ -1236,6 +1249,7 @@ async function handleUploadWithConfirm(req, res) {
     if (uploadResp.status === 200 || uploadResp.status === 201) {
       const uploadedPath = respData?.result?.item?.path || file.originalFilename || "";
       log("INFO", `Uploaded: ${uploadedPath}, print_flag=${printFlag}`);
+      upload.finish("done", { path: uploadedPath, received: fileContent.length, total: fileContent.length });
       if (isGcode) cacheGcode(uploadedPath, fileContent);
       // We already hold the G-code in memory — compute per-tool usage now so
       // Spoolman tracking doesn't need to download it back from the printer.
@@ -1301,9 +1315,11 @@ async function handleUploadWithConfirm(req, res) {
       });
     }
 
+    upload.finish("failed", { error: `Printer rejected upload (HTTP ${uploadResp.status})` });
     return res.status(uploadResp.status).json(respData);
   } catch (e) {
     log("ERROR", `Upload parse error: ${e.message}`);
+    upload.finish("failed", { error: e.message });
     return res.status(500).json({ error: `Upload failed: ${e.message}` });
   } finally {
     // Clean up formidable temp files — iterate all fields (file, gcode, etc.)

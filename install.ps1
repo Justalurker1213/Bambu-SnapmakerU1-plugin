@@ -11,11 +11,11 @@ Import-Module "$PSScriptRoot\install-common.psm1"
 if ($Unattended) { Set-InstallerUnattended -AllowNodeDownload:$AllowNodeDownload }
 Set-ConsoleUtf8
 
-if (-not $Unattended) { $Host.UI.RawUI.WindowTitle = "Snapmaker U1 - BambuStudio Compatibility Pack v5.50.0 Installer" }
+if (-not $Unattended) { $Host.UI.RawUI.WindowTitle = "Snapmaker U1 - BambuStudio Compatibility Pack v5.51.0 Installer" }
 
 Write-Host ""
 Write-Host "  ======================================================" -ForegroundColor Cyan
-Write-Host "    Snapmaker U1 BambuStudio Compatibility Pack v5.50.0" -ForegroundColor Cyan
+Write-Host "    Snapmaker U1 BambuStudio Compatibility Pack v5.51.0" -ForegroundColor Cyan
 Write-Host "  ======================================================" -ForegroundColor Cyan
 Write-Host ""
 
