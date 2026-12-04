@@ -18,7 +18,7 @@ const filamentSync = require("./filament_sync");
 const gcodeConvert = require("./gcode_convert");
 const { UploadStatus, progressStream } = require("./upload_status");
 
-const BRIDGE_VERSION = "5.52.0";
+const BRIDGE_VERSION = "5.52.1";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;
@@ -400,16 +400,17 @@ async function startPrintWithOptions(filename, query, label) {
         prog.update({ detail: phase, frac, received: done || 0, total: total || 0 });
       });
     }
+    // Each sendGcode opens its own Moonraker WebSocket, so a round-trip per command
+    // adds up (worst over Tailscale). Klipper runs a multi-line script in order and
+    // stops at the first failing line, so the whole mapping goes in one script.
     if (mapTable.length > 0) {
-      go("mapping", { detail: `${mapTable[0][0] + 1}>${mapTable[0][1] + 1}` });
-      for (let k = 0; k < mapTable.length; k++) {
-        const [configExt, mapExt] = mapTable[k];
-        prog.update({ frac: k / (mapTable.length + 1), detail: `${configExt + 1}>${mapExt + 1}` });
-        await sendGcode(`SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
-      }
       const usedExtruders = [...new Set(mapTable.map(([, m]) => m))].sort((a, b) => a - b);
-      prog.update({ frac: mapTable.length / (mapTable.length + 1), detail: `used:${usedExtruders.map((e) => e + 1).join(",")}` });
-      await sendGcode(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(",")}`);
+      const lines = mapTable.map(([configExt, mapExt]) => `SET_PRINT_EXTRUDER_MAP CONFIG_EXTRUDER=${configExt} MAP_EXTRUDER=${mapExt}`);
+      lines.push(`SET_PRINT_USED_EXTRUDERS EXTRUDERS=${usedExtruders.join(",")}`);
+      go("mapping", {
+        detail: `map:${mapTable.map(([c, m]) => `${c + 1}>${m + 1}`).join(",")};used:${usedExtruders.map((e) => e + 1).join(",")}`,
+      });
+      await sendGcode(lines.join("\n"));
     }
     go("options", { detail: `${bedLevel}${flowCal}${timelapse}` });
     await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);

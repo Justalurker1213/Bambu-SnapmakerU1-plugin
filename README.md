@@ -1,4 +1,4 @@
-# Snapmaker U1 BambuStudio Compatibility Pack v5.52.0
+# Snapmaker U1 BambuStudio Compatibility Pack v5.52.1
 
 > Fork of [VitasGuo/BambuStudio-SnapmakerU1-Compat](https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat), English-only, with Spoolman filament tracking and security hardening. See [traps.md](traps.md) for the pitfalls log (symptom → cause → fix).
 
@@ -394,6 +394,7 @@ A: This was fixed in v5.18.1; the install script no longer deletes user-defined 
 
 ## Version History
 
+- **v5.52.1** (2026-12-03) - Faster Start Print: filament mapping is sent to the printer in one command batch instead of one connection per toolhead (traps.md #167)
 - **v5.52.0** (2026-12-03) - Start Print progress in the Confirm Print dialog: instead of "Calibrating...", it shows each step (build plate re-target with download/upload MB, filament mapping, print options, starting) with a progress bar and step strip; errors appear inline (traps.md #166)
 - **v5.51.0** (2026-12-03) - "Sending to Printer" dialog on the Device tab: after clicking Print it shows upload progress (receiving → preparing → uploading with % and MB → loading print details) until the Confirm Print dialog opens; upload failures show the error instead of silently doing nothing (traps.md #165)
 - **v5.50.0** (2026-12-02) - Build plate choice in the print dialog (BambuStudio locks third-party printers to Textured PEI; the Bridge re-targets bed temperatures and the smooth-plate Z offset); **Sync to slicer** puts the filaments loaded on the U1 into BambuStudio's filament list; Spoolman spools follow what the printer reports as loaded; Spools opens inside the Bridge window with the sidebar
