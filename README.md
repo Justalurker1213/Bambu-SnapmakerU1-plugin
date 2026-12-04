@@ -1,4 +1,4 @@
-# Snapmaker U1 BambuStudio Compatibility Pack v5.50.0
+# Snapmaker U1 BambuStudio Compatibility Pack v5.51.0
 
 > Fork of [VitasGuo/BambuStudio-SnapmakerU1-Compat](https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat), English-only, with Spoolman filament tracking and security hardening. See [traps.md](traps.md) for the pitfalls log (symptom → cause → fix).
 
@@ -394,6 +394,7 @@ A: This was fixed in v5.18.1; the install script no longer deletes user-defined 
 
 ## Version History
 
+- **v5.51.0** (2026-12-03) - "Sending to Printer" dialog on the Device tab: after clicking Print it shows upload progress (receiving → preparing → uploading with % and MB → loading print details) until the Confirm Print dialog opens; upload failures show the error instead of silently doing nothing (traps.md #165)
 - **v5.50.0** (2026-12-02) - Build plate choice in the print dialog (BambuStudio locks third-party printers to Textured PEI; the Bridge re-targets bed temperatures and the smooth-plate Z offset); **Sync to slicer** puts the filaments loaded on the U1 into BambuStudio's filament list; Spoolman spools follow what the printer reports as loaded; Spools opens inside the Bridge window with the sidebar
 - **v5.49.1** (2026-12-02) - Windows installer window no longer disappears right after the administrator prompt (it was being started hidden); installer errors are now shown and logged to `%TEMP%\snapmaker-u1-installer.log`; downloaded files are unblocked automatically; release workflow fixed
 - **v5.49.0** (2026-12-02, first release of this fork) - Graphical Windows installer (`install.bat`; text mode in `install-console.bat`); guided setup in the installers (printer search/test, Spoolman with spool picker, access, auto-start) + `configure.bat`/`configure.sh`; installer stops the old Bridge and watchdog before replacing files and reports npm failures; watchdog fixed (it failed to parse on Windows PowerShell 5.1 and assumed C:\\Program Files); English-only (Chinese docs and UI removed); AI Lab removed (G-code conversion kept as `gcode_convert.js`; old AI settings and API key are dropped from the config on next save); Spoolman filament tracking (`/spoolman`); security hardening (cross-site + DNS-rebinding guards, path-traversal fix in G-code file endpoints, G-code injection validation, zenity without a shell, API key redacted from debug export); log rotation at 10 MB; no self-respawn under systemd; install.sh detects npm failures
