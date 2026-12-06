@@ -14,11 +14,12 @@ const { isLocalRequest } = require("./netUtils");
 const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable } = require("./security");
 const spoolman = require("./spoolman");
 const plate = require("./plate");
+const filamentTemps = require("./filament_temps");
 const filamentSync = require("./filament_sync");
 const gcodeConvert = require("./gcode_convert");
 const { UploadStatus, progressStream } = require("./upload_status");
 
-const BRIDGE_VERSION = "5.52.1";
+const BRIDGE_VERSION = "5.53.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;
@@ -337,11 +338,11 @@ function notifyWebui(event, data = {}) {
 // Upload progress for the WebUI "Sending to printer…" dialog (upload_status.js)
 const uploadStatus = new UploadStatus({ notify: (state) => notifyWebui("upload_progress", state) });
 // Progress of the Confirm Print "Start Print" request (shown in the WebUI dialog instead of "Calibrating...")
-const PRINT_START_STAGES = ["plate", "mapping", "options", "starting"];
+const PRINT_START_STAGES = ["plate", "mapping", "options", "starting"]; // "plate" = any G-code rewrite (build plate and/or Spoolman temperatures)
 const printStartStatus = new UploadStatus({ notify: (state) => notifyWebui("print_start_progress", state), activeStages: PRINT_START_STAGES });
 
-async function sendGcode(script) {
-  return callMoonrakerJsonRpc("printer.gcode.script", { script });
+async function sendGcode(script, timeoutMs = 30000) {
+  return callMoonrakerJsonRpc("printer.gcode.script", { script }, timeoutMs);
 }
 
 const PRINT_OPTION_KEYS = ["auto_bed_leveling", "flow_calibrate", "time_lapse_camera"];
@@ -361,11 +362,55 @@ function buildSdcardPrintScript(filename, options = {}) {
   return script;
 }
 
+/** Klipper errors arrive as '{"coded": "...", "msg": "..."}' strings; show the msg. */
+function klipperMsg(e) {
+  const raw = (e && e.message) || String(e);
+  const m = /"msg"\s*:\s*"([^"]*)"/.exec(raw);
+  return m ? m[1] : raw;
+}
+
 /**
- * Start a print the way the WebUI confirm flow does: apply BambuStudio's
- * filament→toolhead map, set print preferences, then printer.print.start.
+ * Read the map back from print_task_config (get_status exposes
+ * extruder_map_table) and check every pair took. Returns null when the
+ * firmware doesn't expose it, so older firmware still prints.
+ */
+async function verifyExtruderMap(mapTable) {
+  const r = await moonrakerFetch("/printer/objects/query?print_task_config");
+  if (!r.ok) return null;
+  const j = await r.json();
+  const ptc = j && j.result && j.result.status && j.result.status.print_task_config;
+  const table = ptc && Array.isArray(ptc.extruder_map_table) ? ptc.extruder_map_table : null;
+  if (!table) return null;
+  const wrong = mapTable.filter(([c, m]) => table[c] !== m);
+  return { table, wrong };
+}
+
+/**
+ * Temperature overrides from Spoolman for the filaments this print uses,
+ * keyed by slicer tool, based on the spool assigned to the mapped toolhead.
+ */
+async function spoolmanTempOverrides(text, mapTable) {
+  const fplan = filamentTemps.filamentPlan(text);
+  const phys = new Map(mapTable.map(([c, m]) => [c, m]));
+  const physOf = (t) => (phys.has(t) ? phys.get(t) : t);
+  const temps = await spoolTracker.toolTemps(fplan.used.map((u) => physOf(u.tool)));
+  const nozzle = {};
+  for (const u of fplan.used) {
+    const st = temps[physOf(u.tool)];
+    if (st && st.nozzle) nozzle[u.tool] = { nozzle: st.nozzle, spoolId: st.spoolId };
+  }
+  const bedSpool = temps[physOf(fplan.initialTool)];
+  return { fplan, nozzle, bed: bedSpool && bedSpool.bed ? { tool: fplan.initialTool, temp: bedSpool.bed, spoolId: bedSpool.spoolId } : null };
+}
+
+/**
+ * Start a print the way the WebUI confirm flow does: re-target the build plate
+ * and apply Spoolman temperatures (one G-code rewrite), apply BambuStudio's
+ * filament→toolhead map and check it took, set print preferences, then
+ * printer.print.start.
  * `query` carries auto_bed_leveling / flow_calibrate / time_lapse_camera
- * ("1" = on) and extruder_map_table (JSON [[slicerTool, physicalTool], ...]).
+ * ("1" = on), extruder_map_table (JSON [[slicerTool, physicalTool], ...]),
+ * plate_type and spoolman_temps ("1" = use the mapped spools' temperatures).
  */
 async function startPrintWithOptions(filename, query, label) {
   // filename goes to Moonraker as a JSON-RPC param (not G-code text), so it needs no escaping.
@@ -373,17 +418,19 @@ async function startPrintWithOptions(filename, query, label) {
   const bedLevel = query.auto_bed_leveling === "1" ? 1 : 0;
   const flowCal = query.flow_calibrate === "1" ? 1 : 0;
   const timelapse = query.time_lapse_camera === "1" ? 1 : 0;
+  const useSpoolTemps = query.spoolman_temps === "1" && spoolTracker.config().enabled;
   let mapTable = [];
   try {
     mapTable = parseExtruderMapTable(query.extruder_map_table);
   } catch (e) {
     log("WARN", `extruder_map_table ignored: ${e.message}`);
   }
-  log("INFO", `${label}: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)} plate=${query.plate_type || "-"}`);
+  log("INFO", `${label}: filename=${filename} bed_level=${bedLevel} flow_cal=${flowCal} timelapse=${timelapse} map_table=${JSON.stringify(mapTable)} plate=${query.plate_type || "-"} spoolman_temps=${useSpoolTemps ? 1 : 0}`);
 
   // Report each step to the WebUI (print_start_progress) so the dialog can show what's happening
+  const rewrite = !!query.plate_type || useSpoolTemps;
   const steps = [];
-  if (query.plate_type) steps.push("plate");
+  if (rewrite) steps.push("plate");
   if (mapTable.length > 0) steps.push("mapping");
   steps.push("options", "starting");
   const prog = printStartStatus.start({ stage: steps[0], step: 1, steps: steps.length, filename, frac: 0 });
@@ -391,9 +438,9 @@ async function startPrintWithOptions(filename, query, label) {
     prog.update({ stage, step: steps.indexOf(stage) + 1, steps: steps.length, frac: 0, detail: "", received: 0, total: 0, ...extra });
 
   try {
-    if (query.plate_type) {
+    if (rewrite) {
       go("plate", { detail: "check" });
-      await retargetPlate(filename, String(query.plate_type), (phase, done, total) => {
+      await rewritePrintGcode(filename, { plateId: query.plate_type ? String(query.plate_type) : "", mapTable, useSpoolTemps }, (phase, done, total) => {
         // read = first 30% of the step, upload = the rest
         const f = total > 0 ? done / total : 0;
         const frac = phase === "read" ? 0.3 * f : phase === "upload" ? 0.3 + 0.7 * f : 0.3;
@@ -410,12 +457,36 @@ async function startPrintWithOptions(filename, query, label) {
       go("mapping", {
         detail: `map:${mapTable.map(([c, m]) => `${c + 1}>${m + 1}`).join(",")};used:${usedExtruders.map((e) => e + 1).join(",")}`,
       });
-      await sendGcode(lines.join("\n"));
+      try {
+        await sendGcode(lines.join("\n"));
+      } catch (e) {
+        throw new Error(`The printer rejected the filament mapping: ${klipperMsg(e)}`);
+      }
+      const check = await verifyExtruderMap(mapTable).catch((e) => {
+        log("WARN", `Couldn't read the extruder map back: ${e.message}`);
+        return null;
+      });
+      if (check && check.wrong.length) {
+        const bad = check.wrong.map(([c, m]) => `filament ${c + 1} → toolhead ${m + 1} (printer has toolhead ${check.table[c] + 1})`).join(", ");
+        throw new Error(`Filament mapping didn't take on the printer: ${bad}`);
+      }
+      log("INFO", check ? `Extruder map verified: ${JSON.stringify(check.table.slice(0, Math.max(4, ...mapTable.map(([c]) => c + 1))))}` : "Extruder map not readable from printer — skipped verification");
     }
     go("options", { detail: `${bedLevel}${flowCal}${timelapse}` });
     await sendGcode(`SET_PRINT_PREFERENCES BED_LEVEL=${bedLevel} FLOW_CALIBRATE=${flowCal} TIME_LAPSE_CAMERA=${timelapse}`);
     go("starting");
-    const result = await callMoonrakerJsonRpc("printer.print.start", { filename });
+    let result;
+    try {
+      result = await callMoonrakerJsonRpc("printer.print.start", { filename }, 60000);
+    } catch (e) {
+      if (e.code !== "RPC_TIMEOUT") throw new Error(klipperMsg(e));
+      // Slow pre-start checks: the print may well be running; trust print_stats
+      const r = await moonrakerFetch("/printer/objects/query?print_stats");
+      const st = r.ok ? ((await r.json()).result || {}).status : null;
+      const state = st && st.print_stats && st.print_stats.state;
+      if (state !== "printing") throw e;
+      result = "ok";
+    }
     log("INFO", `printer.print.start result: ${JSON.stringify(result)}`);
     prog.finish("done", { step: steps.length, frac: 1 });
     spoolTracker.beginJob(filename, mapTable, "bridge"); // async; never blocks the print
@@ -475,6 +546,51 @@ async function uploadGcodeToPrinter(printerPath, buf, onProgress) {
 }
 
 /**
+ * Rewrite a G-code file on the printer before it starts: build plate (plate.js)
+ * and/or the Spoolman temperatures of the spools it's mapped to
+ * (filament_temps.js). One download, one upload.
+ */
+async function rewritePrintGcode(printerPath, { plateId = "", mapTable = [], useSpoolTemps = false } = {}, onProgress) {
+  const report = (phase) => (onProgress ? (done, total) => onProgress(phase, done, total) : undefined);
+  const buf = await getPrinterGcode(printerPath, report("read"));
+  if (onProgress) onProgress("apply", 0, 0);
+  let text = buf.toString("utf-8");
+  const original = text;
+  if (plateId) {
+    const result = plate.applyPlate(text, plateId);
+    if (result.changed) {
+      text = result.content;
+      log("INFO", `Build plate: ${printerPath} re-targeted ${result.from} -> ${result.to}`);
+    }
+    if (printerConfig.plateType !== plateId) {
+      printerConfig.plateType = plateId;
+      saveConfig();
+    }
+  }
+  if (useSpoolTemps) {
+    let o;
+    try {
+      o = await spoolmanTempOverrides(text, mapTable);
+    } catch (e) {
+      throw new Error(`Couldn't read temperatures from Spoolman: ${e.message}`);
+    }
+    const nz = filamentTemps.applyNozzleTemps(text, o.nozzle);
+    text = nz.content;
+    for (const a of nz.applied) {
+      log("INFO", `Spoolman temps: filament ${a.tool + 1} nozzle ${a.from}°C → ${a.to}°C (first layer ${a.firstFrom} → ${a.firstTo}) from spool #${o.nozzle[a.tool].spoolId}`);
+    }
+    if (o.bed) {
+      const bd = filamentTemps.applyBedTemp(text, o.bed.tool, o.bed.temp);
+      if (bd.changed) {
+        text = bd.content;
+        log("INFO", `Spoolman temps: bed ${bd.from}°C → ${bd.to}°C (first layer ${bd.firstFrom} → ${bd.firstTo}) from spool #${o.bed.spoolId}`);
+      }
+    }
+  }
+  if (text !== original) await uploadGcodeToPrinter(printerPath, Buffer.from(text, "utf-8"), report("upload"));
+}
+
+/**
  * Re-target a G-code file on the printer to another build plate (see plate.js),
  * then remember the choice as the default for next time.
  */
@@ -495,57 +611,56 @@ async function retargetPlate(printerPath, plateId, onProgress) {
   }
 }
 
-async function callMoonrakerJsonRpc(method, params = {}) {
+let rpcSeq = 0;
+
+/**
+ * One JSON-RPC call to Moonraker over a fresh WebSocket.
+ * Moonraker pushes notifications (status updates, gcode responses, proc stats)
+ * on every connection, so only the message carrying our request id is the
+ * reply. Resolving on the first message (pre-v5.53) meant errors from
+ * SET_PRINT_EXTRUDER_MAP etc. were never seen (traps.md #168).
+ */
+async function callMoonrakerJsonRpc(method, params = {}, timeoutMs = 10000) {
   const baseUrl = getBaseUrl();
   if (!baseUrl) throw new Error("No printer configured");
 
   return new Promise((resolve, reject) => {
     const wsUrl = getWsUrl();
+    const id = `bridge-${process.pid}-${Date.now()}-${++rpcSeq}`;
     let settled = false;
     const moonrakerWs = new WebSocket(wsUrl);
+    const done = (fn, v) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timeout);
+      try { moonrakerWs.close(); } catch (_) {}
+      fn(v);
+    };
     const timeout = setTimeout(() => {
-      if (!settled) { settled = true; moonrakerWs.close(); reject(new Error("Moonraker WebSocket timeout")); }
-    }, 10000);
+      const e = new Error(`Moonraker didn't answer ${method} within ${Math.round(timeoutMs / 1000)}s`);
+      e.code = "RPC_TIMEOUT";
+      done(reject, e);
+    }, timeoutMs);
 
     moonrakerWs.on("open", () => {
-      const msg = JSON.stringify({
-        jsonrpc: "2.0",
-        method: method,
-        params: params,
-        id: Date.now(),
-      });
-      if (method === "server.files.start_local_print") {
-        log("INFO", `JSON-RPC send: ${method} params=${JSON.stringify(params)}`);
-      }
-      moonrakerWs.send(msg);
+      moonrakerWs.send(JSON.stringify({ jsonrpc: "2.0", method, params, id }));
     });
 
     moonrakerWs.on("message", (data) => {
-      clearTimeout(timeout);
-      if (settled) return;
-      settled = true;
-      try {
-        const resp = JSON.parse(data.toString());
-        if (resp.error) {
-          reject(new Error(resp.error.message || "JSON-RPC error"));
-        } else {
-          resolve(resp.result);
-        }
-      } catch (e) {
-        reject(e);
+      let resp;
+      try { resp = JSON.parse(data.toString()); } catch (_) { return; }
+      if (!resp || resp.id !== id) return; // notification or someone else's reply
+      if (resp.error) {
+        const e = new Error(resp.error.message || "JSON-RPC error");
+        e.rpcError = resp.error;
+        done(reject, e);
+      } else {
+        done(resolve, resp.result);
       }
-      moonrakerWs.close();
     });
 
-    moonrakerWs.on("error", (err) => {
-      clearTimeout(timeout);
-      if (!settled) { settled = true; reject(err); }
-    });
-
-    moonrakerWs.on("close", () => {
-      clearTimeout(timeout);
-      if (!settled) { settled = true; reject(new Error("WebSocket closed before response")); }
-    });
+    moonrakerWs.on("error", (err) => done(reject, err));
+    moonrakerWs.on("close", () => done(reject, new Error("WebSocket closed before response")));
   });
 }
 
@@ -1471,6 +1586,28 @@ app.get("/api/bridge/plate_options.js", async (req, res) => {
     if (!req.query.filename) throw new Error("filename required");
     const opts = plate.plateOptions((await getPrinterGcode(String(req.query.filename))).toString("utf-8"));
     res.send(`${cb}(${JSON.stringify({ ok: true, ...opts, default: defaultPlateFor(opts) })});`);
+  } catch (e) {
+    res.send(`${cb}(${JSON.stringify({ ok: false, error: e.message })});`);
+  }
+});
+
+// What the print dialog needs: the slicer filaments the G-code really uses
+// (from the file itself — Moonraker's metadata may not be parsed yet right
+// after an upload, traps.md #168) and each toolhead's Spoolman temperatures.
+app.get("/api/bridge/print_plan.js", async (req, res) => {
+  res.type("application/javascript");
+  const cb = req.query.cb || "callback";
+  try {
+    if (!req.query.filename) throw new Error("filename required");
+    const text = (await getPrinterGcode(String(req.query.filename))).toString("utf-8");
+    const fplan = filamentTemps.filamentPlan(text);
+    const sm = spoolTracker.config();
+    let temps = {};
+    let spoolError = null;
+    if (sm.enabled && sm.url) {
+      try { temps = await spoolTracker.toolTemps([0, 1, 2, 3]); } catch (e) { spoolError = e.message; }
+    }
+    res.send(`${cb}(${JSON.stringify({ ok: true, ...fplan, spoolman: { enabled: !!(sm.enabled && sm.url), tools: temps, error: spoolError } })});`);
   } catch (e) {
     res.send(`${cb}(${JSON.stringify({ ok: false, error: e.message })});`);
   }

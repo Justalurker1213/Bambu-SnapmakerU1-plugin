@@ -1,4 +1,4 @@
-# Snapmaker U1 BambuStudio Compatibility Pack v5.52.1
+# Snapmaker U1 BambuStudio Compatibility Pack v5.53.0
 
 > Fork of [VitasGuo/BambuStudio-SnapmakerU1-Compat](https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat), English-only, with Spoolman filament tracking and security hardening. See [traps.md](traps.md) for the pitfalls log (symptom → cause → fix).
 
@@ -151,7 +151,8 @@ Run `scripts/make-release.sh` (Linux/macOS) or `make-zip.ps1` (Windows). Both cr
 |------|------|
 | `bridge-node/server.js` | Express HTTP/WebSocket proxy server |
 | `bridge-node/gcode_convert.js` | G-code conversion engine (BambuStudio → OrcaSlicer layout) + local G-code file store |
-| `bridge-node/spoolman.js` | Spoolman integration: per-toolhead usage from G-code, print tracking, usage reporting |
+| `bridge-node/spoolman.js` | Spoolman integration: per-toolhead usage from G-code, print tracking, usage reporting, toolhead temperatures |
+| `bridge-node/filament_temps.js` | Which slicer filaments a G-code really uses; Spoolman nozzle/bed temperature rewrite |
 | `bridge-node/security.js` | Request guards (cross-site / DNS-rebinding blocking) and G-code input validation |
 | `bridge-node/dialog.js` | Cross-platform native print-confirm dialog (v5.44.0+ supports cross-channel cancellation) |
 | `bridge-node/netUtils.js` | Request source detection (isLocalAddress, remote/local confirm interaction routing, v5.44.0+) |
@@ -180,6 +181,7 @@ BambuStudio-SnapmakerU1-Compat/
 │   ├── server.js                   # Core server
 │   ├── gcode_convert.js            # BambuStudio → OrcaSlicer G-code conversion
 │   ├── spoolman.js                 # Spoolman filament tracking
+│   ├── filament_temps.js           # Used filaments + Spoolman temperature rewrite
 │   ├── security.js                 # Request guards + G-code input validation
 │   ├── dialog.js                   # Native dialog
 │   ├── netUtils.js                 # Request source detection (remote print routing, v5.44.0+)
@@ -350,6 +352,15 @@ How usage is calculated:
 - If Spoolman is unreachable, reports are queued and retried. If the printer's Moonraker has its own `spoolman` component (custom firmware), the Bridge skips reporting so nothing is counted twice.
 - Cascade setups: enable Spoolman on **one** Bridge only — normally the one where you confirm prints — and make sure it can reach the Spoolman URL.
 
+#### Spoolman temperatures
+
+With Spoolman enabled, the Confirm Print dialog shows each mapped toolhead's Spoolman temperatures next to the slicer's, and **Use Spoolman temperatures** (on by default, remembered per browser) prints with them:
+
+- Nozzle: the filament's **Extruder temp** in Spoolman replaces the slicer preset's nozzle temperature. The slicer's first-layer offset is kept (preset 220 / first layer 225 with a 210 spool → 210 / 215), and the start G-code's cleaning temperatures move with it. Fixed values (140 °C preheat, cooldowns, heaters off) are left alone.
+- Bed: the **Bed temp** of the spool that prints the first layer sets the bed for the chosen build plate, again keeping the slicer's first-layer offset.
+- A spool with no temperature set in Spoolman keeps the slicer's values. The G-code is rewritten on the printer in the same pass as the build plate, so it costs no extra upload.
+- If Spoolman can't be reached the print doesn't start; untick the option to print with the slicer's temperatures.
+
 State and history live in `spoolman_state.json` next to `bridge_config.json`.
 
 ### Security
@@ -394,6 +405,7 @@ A: This was fixed in v5.18.1; the install script no longer deletes user-defined 
 
 ## Version History
 
+- **v5.53.0** (2026-12-06) - Filament mapping fixes: the Confirm Print dialog lists only the filaments the G-code really prints with (from the Bridge's own scan, not Moonraker's metadata, which can still be unparsed right after an upload), keeps your toolhead picks if it redraws, and the Bridge now waits for the printer's real reply and reads the map back before starting, so a rejected or ignored map stops the print with an error instead of printing on the wrong toolhead (traps.md #168). New: **Use Spoolman temperatures** prints with the nozzle/bed temperatures of the mapped spools
 - **v5.52.1** (2026-12-03) - Faster Start Print: filament mapping is sent to the printer in one command batch instead of one connection per toolhead (traps.md #167)
 - **v5.52.0** (2026-12-03) - Start Print progress in the Confirm Print dialog: instead of "Calibrating...", it shows each step (build plate re-target with download/upload MB, filament mapping, print options, starting) with a progress bar and step strip; errors appear inline (traps.md #166)
 - **v5.51.0** (2026-12-03) - "Sending to Printer" dialog on the Device tab: after clicking Print it shows upload progress (receiving → preparing → uploading with % and MB → loading print details) until the Confirm Print dialog opens; upload failures show the error instead of silently doing nothing (traps.md #165)

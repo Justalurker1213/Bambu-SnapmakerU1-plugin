@@ -117,4 +117,4 @@ function applyPlate(text, plateId) {
   return { content, changed: true, from: from.id, to: target.id };
 }
 
-module.exports = { PLATES, plateById, parseConfigBlock, usedTools, plateOptions, applyPlate };
+module.exports = { PLATES, plateById, plateByBedType, parseConfigBlock, usedTools, plateOptions, applyPlate };

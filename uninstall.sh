@@ -1,8 +1,8 @@
 #!/bin/bash
-# Snapmaker U1 BambuStudio Compatibility Pack v5.52.1 - Linux Uninstaller
+# Snapmaker U1 BambuStudio Compatibility Pack v5.53.0 - Linux Uninstaller
 set -e
 
-VERSION="5.52.1"
+VERSION="5.53.0"
 BRIDGE_PORT=13628
 
 # Colors
