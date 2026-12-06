@@ -191,7 +191,8 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .modal-map-select{background:#2a2a2a;color:#e0e0e0;border:1px solid #555;border-radius:6px;padding:4px 8px;font-size:12px;cursor:pointer;outline:none;min-width:0;flex:1}
 .modal-map-select:focus{border-color:#2196f3}
 .modal-map-select option{background:#2a2a2a;color:#e0e0e0;padding:4px}
-.map-dropdown{position:relative;flex:1;min-width:0}
+.map-dropdown{position:relative;flex:1.3 1 0;min-width:0}
+.modal-map-info{flex:1 1 0;min-width:0}
 .map-dropdown-current{display:flex;align-items:center;gap:6px;padding:6px 10px;background:#2a2a2a;border:1px solid #555;border-radius:6px;cursor:pointer;font-size:12px;color:#e0e0e0;transition:border-color .15s}
 .map-dropdown-current:hover{border-color:#2196f3}
 .map-dropdown-current .dd-dot{width:14px;height:14px;border-radius:50%;flex-shrink:0;border:1px solid rgba(255,255,255,.15)}
@@ -250,7 +251,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .bridge-offline-bar button{background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:4px 12px;cursor:pointer;font-size:12px;white-space:nowrap}
 .bridge-offline-bar button:hover{background:rgba(255,255,255,0.35)}
 </style>
-<link rel="stylesheet" href="gcvt.css?v=5.52.1">
+<link rel="stylesheet" href="gcvt.css?v=5.53.0">
 </head>
 <body>
 <div class="bridge-offline-bar" id="offlineBar">
@@ -681,8 +682,8 @@ detecting:'Detecting...',cam_off:'Camera off',cam_unavail:'Camera unavailable',
 confirm_print:'Confirm Print',filament_sel:'Filament Selection',print_options:'Print Options',
 auto_level:'Auto Bed Leveling',flow_calibrate:'Flow Calibration',timelapse:'Timelapse',
 cancel:'Cancel',start_print:'\u25B6 Start Print',
-upl_title:'Sending to Printer',ps_sending:'Sending to bridge...',ps_plate:'Applying build plate',ps_mapping:'Setting filament mapping',ps_options:'Setting print options',ps_starting:'Starting print',ps_done:'Print started',ps_failed:'Could not start print',
-ps_s_plate:'Plate',ps_s_mapping:'Filament',ps_s_options:'Options',ps_s_starting:'Start',ps_plate_check:'Checking G-code...',ps_plate_read:'Reading G-code from printer',ps_plate_apply:'Updating temperatures and Z offset',ps_plate_upload:'Uploading updated G-code',ps_map_detail:'Filament {a} \u2192 toolhead {b}',ps_used:'Using toolheads {a}',ps_waiting:'Waiting for printer to respond',upl_receiving:'Receiving from slicer...',upl_processing:'Preparing G-code...',upl_uploading:'Uploading to printer...',upl_loading:'Loading print details...',upl_done:'Upload complete',upl_failed:'Upload failed',upl_hide:'Hide',upl_close:'Close',upl_slow:'Still waiting on the printer. You can hide this; the print dialog will open when ready.',
+upl_title:'Sending to Printer',ps_sending:'Sending to bridge...',ps_plate:'Preparing G-code',ps_mapping:'Setting filament mapping',ps_options:'Setting print options',ps_starting:'Starting print',ps_done:'Print started',ps_failed:'Could not start print',
+ps_s_plate:'G-code',ps_s_mapping:'Filament',ps_s_options:'Options',ps_s_starting:'Start',ps_plate_check:'Checking G-code...',ps_plate_read:'Reading G-code from printer',ps_plate_apply:'Updating temperatures and Z offset',spool_temps:'Use Spoolman temperatures',spool_temps_hint:'Nozzle and bed temperatures come from the spool on each mapped toolhead',spool_no_spool:'Spoolman: no spool assigned to toolhead {n}',spool_no_temp:'Spoolman: {name} has no temperature set',spool_temp:'Spoolman: {t}\u00B0C nozzle',spool_bed:'bed {t}\u00B0C',spool_slicer:'slicer {t}\u00B0C',ps_plate_upload:'Uploading updated G-code',ps_map_detail:'Filament {a} \u2192 toolhead {b}',ps_used:'Using toolheads {a}',ps_waiting:'Waiting for printer to respond',upl_receiving:'Receiving from slicer...',upl_processing:'Preparing G-code...',upl_uploading:'Uploading to printer...',upl_loading:'Loading print details...',upl_done:'Upload complete',upl_failed:'Upload failed',upl_hide:'Hide',upl_close:'Close',upl_slow:'Still waiting on the printer. You can hide this; the print dialog will open when ready.',
 loaded:'Loaded',empty:'Empty',extruder_n:'Extruder',
 start:'Start',pause:'Pause',resume:'Resume',stop:'Stop',
 idle:'Idle',printing:'Printing',paused:'Paused',complete:'Complete',cancelled:'Cancelled',error:'Error',
@@ -735,7 +736,7 @@ function switchTab(tab){
   $('spools-content').style.display=tab==='spools'?'block':'none';
   if(tab==='spools'){var fr=$('spoolsFrame');if(!fr.src||fr.src.indexOf('/spoolman')<0)fr.src='/spoolman?embedded=1';}
   if(tab==='debug') loadDebugLogs();
-  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.52.1';checkUpdate();}
+  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.53.0';checkUpdate();}
   if(tab==='gcvt') gcvtInit();
 }
 
@@ -877,6 +878,11 @@ var printTaskData=null;
 var filamentMap=[0,1,2,3];
 var mapRowIdx=[];
 var gcodeMeta=null;
+var printPlan=null;
+// Manual filament picks survive the dialog being redrawn for the same file (traps.md #168)
+var dialogPicks={name:'',picks:{}};
+function spoolTempsPref(){try{return localStorage.getItem('spoolmanTemps')!=='0';}catch(_){return true;}}
+function setSpoolTempsPref(on){try{localStorage.setItem('spoolmanTemps',on?'1':'0');}catch(_){}}
 var FILAMENT_TYPES=['PLA','PETG','TPU','ABS','ASA','PA','PC','PVA','HIPS','PP','PEI','PEEK','PET','NYLON','CPE','FLEX'];
 function extractFilType(s){if(!s)return '';var u=s.toUpperCase();for(var k=0;k<FILAMENT_TYPES.length;k++){if(u.indexOf(FILAMENT_TYPES[k])>=0)return FILAMENT_TYPES[k];}return u;}
 function hexToRgb(h){h=h.replace('#','');if(h.length>6)h=h.substring(0,6);var n=parseInt(h,16);return[(n>>16)&255,(n>>8)&255,n&255];}
@@ -946,29 +952,46 @@ function onPendingPrint(filename){
 pendingFilePath=filename;
 var name=filename.replace('gcodes/','');
 showUploadModal({id:uplLastId,stage:'done',print:true,filename:filename});
-bridgeGET('/server/files/config/snapmaker/print_task.json',function(d){
-printTaskData=d||{};
-bridgeGET('/server/files/metadata?filename='+encodeURIComponent(name),function(meta){
-gcodeMeta=meta&&meta.result?meta.result:null;
-showPrintDialog(name,printTaskData,gcodeMeta);
-});
-});
+loadPrintDialog(name);
 }
 
 function printFile(path){
 pendingFilePath=path;
 var name=path.replace('gcodes/','');
+loadPrintDialog(name,function(){doPrintSimple(path);});
+}
+
+// Print task (loaded filament), Moonraker metadata and the bridge's own scan of
+// the G-code (print_plan: which slicer filaments are really used + Spoolman temps).
+// The scan is what decides the mapping rows: Moonraker's metadata can still be
+// unparsed right after an upload, which used to show every project filament.
+function loadPrintDialog(name,noTaskFallback){
 bridgeGET('/server/files/config/snapmaker/print_task.json',function(d){
 printTaskData=d||{};
-if(!d){doPrintSimple(path);return;}
-bridgeGET('/server/files/metadata?filename='+encodeURIComponent(name),function(meta){
-gcodeMeta=meta&&meta.result?meta.result:null;
-showPrintDialog(name,printTaskData,gcodeMeta);
-});
+if(!d&&noTaskFallback){noTaskFallback();return;}
+var meta=null,plan=null,left=2,shown=false;
+var go=function(){if(shown)return;shown=true;gcodeMeta=meta;printPlan=plan&&plan.ok?plan:null;showPrintDialog(name,printTaskData,gcodeMeta,printPlan);};
+var one=function(){if(--left===0)go();};
+bridgeGET('/server/files/metadata?filename='+encodeURIComponent(name),function(m){meta=m&&m.result?m.result:null;one();});
+bridgeGET('/api/bridge/print_plan?filename='+encodeURIComponent(name),function(p){plan=p;one();});
+setTimeout(go,20000);
 });
 }
 
-function showPrintDialog(name,task,meta){
+function spoolTempLine(phys,row){
+var sm=printPlan&&printPlan.spoolman;
+if(!sm||!sm.enabled)return '';
+var st=sm.tools&&sm.tools[phys];
+if(!st)return t('spool_no_spool').replace('{n}',phys+1);
+if(!st.nozzle)return t('spool_no_temp').replace('{name}',st.name||('#'+st.spoolId));
+var txt=t('spool_temp').replace('{t}',st.nozzle);
+if(st.bed)txt+=' \u00B7 '+t('spool_bed').replace('{t}',st.bed);
+var u=(printPlan.used||[]).filter(function(x){return x.tool===row;})[0];
+if(u&&u.nozzle&&u.nozzle!==st.nozzle)txt+=' ('+t('spool_slicer').replace('{t}',u.nozzle)+')';
+return txt;
+}
+
+function showPrintDialog(name,task,meta,plan){
 closeUploadModal();
 var mFilTypes=task.filament_type||[];
 var mFilColors=task.filament_color_rgba||[];
@@ -988,6 +1011,15 @@ if(meta.filament_weight_total){estWeight=meta.filament_weight_total;}
 // physical slots stay 4 (U1 has 4 toolheads). Only slots actually used by
 // the gcode get a mapping row; fall back to all typed slots if usage data
 // is unavailable.
+// The bridge's own scan of the G-code is authoritative for which filaments print
+if(plan&&plan.used&&plan.used.length){
+var pc=plan.projectCount||0;
+plan.used.forEach(function(u){if(u.tool+1>pc)pc=u.tool+1;});
+var pT=[],pC=[],pU=[];
+for(var q=0;q<pc;q++){pT.push(gFilTypes[q]||'');pC.push(gFilColors[q]||'');pU.push(0);}
+plan.used.forEach(function(u){if(u.type)pT[u.tool]=u.type;if(u.color)pC[u.tool]=u.color;pU[u.tool]=u.mm>0?u.mm:1;});
+gFilTypes=pT;gFilColors=pC;gFilUsed=pU;
+}
 var gCount=Math.max(gFilTypes.length,gFilColors.length,gFilUsed.length);
 var hasUsage=gFilUsed.some(function(v){return v&&v>0;});
 mapRowIdx=[];
@@ -1014,6 +1046,8 @@ candidates.sort(function(a,b){if(a.assigned!==b.assigned)return a.assigned?1:-1;
 if(candidates.length>0){filamentMap[i]=candidates[0].idx;assigned[candidates[0].idx]=true;}
 }
 }
+if(dialogPicks.name!==name)dialogPicks={name:name,picks:{}};
+for(var pk in dialogPicks.picks){if(mapRowIdx.indexOf(+pk)>=0)filamentMap[+pk]=dialogPicks.picks[pk];}
 var html='<div class="modal-overlay" id="printModal" onclick="if(event.target===this&&!psBusy)closePrintModal(true)">';
 html+='<div class="modal modal-dark">';
 html+='<h2>'+t('confirm_print')+'</h2>';
@@ -1046,8 +1080,10 @@ var cls=used?(match?'matched':'mismatched'):'';
 html+='<div class="modal-map-row '+cls+'">';
 html+='<span class="modal-map-label">#'+(i+1)+'</span>';
 html+='<div class="modal-map-dot" style="background:'+gHex+'"></div>';
-html+='<div style="min-width:0"><div class="modal-map-type">'+escHtml(gType||'—')+'</div>';
+html+='<div class="modal-map-info"><div class="modal-map-type">'+escHtml(gType||'—')+'</div>';
 if(used&&gWeight>0)html+='<div class="modal-map-sub">'+gWeight.toFixed(1)+'g</div>';
+var tl=spoolTempLine(pIdx,i);
+html+='<div class="modal-map-sub" id="mapTemp'+i+'"'+(tl?'':' style="display:none"')+'>'+escHtml(tl)+'</div>';
 html+='</div>';
 html+='<span class="modal-map-arrow">&#8594;</span>';
 html+='<div class="map-dropdown" id="dd'+i+'">';
@@ -1082,6 +1118,7 @@ html+='<div class="modal-section"><h3>'+t('print_options')+'</h3>';
 html+='<div class="modal-opt-item"><input type="checkbox" id="optLevel" '+(task.auto_bed_leveling?'checked':'')+'><label for="optLevel">'+t('auto_level')+'</label></div>';
 html+='<div class="modal-opt-item"><input type="checkbox" id="optFlow" '+(task.flow_calibrate?'checked':'')+'><label for="optFlow">'+t('flow_calibrate')+'</label></div>';
 html+='<div class="modal-opt-item"><input type="checkbox" id="optTimelapse" '+(task.time_lapse_camera?'checked':'')+'><label for="optTimelapse">'+t('timelapse')+'</label></div>';
+if(plan&&plan.spoolman&&plan.spoolman.enabled)html+='<div class="modal-opt-item" title="'+escHtml(t('spool_temps_hint'))+'"><input type="checkbox" id="optSpoolTemps" '+(spoolTempsPref()?'checked':'')+' onchange="setSpoolTempsPref(this.checked)"><label for="optSpoolTemps">'+t('spool_temps')+'</label></div>';
 html+='<div class="modal-opt-item" id="plateRow" style="display:none"><label for="optPlate" style="margin-right:8px">Build plate</label><select id="optPlate" style="flex:1;padding:4px 6px;border-radius:6px"></select></div>';
 html+='</div></div>';
 html+='<div class="modal-actions">';
@@ -1155,6 +1192,9 @@ if(!isOpen)list.classList.add('open');
 }
 function selectDropdown(idx,val){
 filamentMap[idx]=val;
+dialogPicks.picks[idx]=val;
+var tmp=document.getElementById('mapTemp'+idx);
+if(tmp){var tl=spoolTempLine(val,idx);tmp.textContent=tl;tmp.style.display=tl?'':'none';}
 var dd=document.getElementById('dd'+idx);
 if(!dd)return;
 var cur=dd.querySelector('.map-dropdown-current');
@@ -1276,25 +1316,27 @@ time_lapse_camera:document.getElementById('optTimelapse').checked
 };
 var plateSel=document.getElementById('optPlate');
 var plateType=(plateSel&&document.getElementById('plateRow').style.display!=='none')?plateSel.value:'';
+var stEl=document.getElementById('optSpoolTemps');
+var spoolTemps=!!(stEl&&stEl.checked);
 var mapTable=[];
 for(var rr=0;rr<mapRowIdx.length;rr++){
 var i=mapRowIdx[rr];
 mapTable.push([i,filamentMap[i]]);
 }
 console.log('[Print] opts:',JSON.stringify(opts),'filamentMap:',JSON.stringify(filamentMap),'mapTable:',JSON.stringify(mapTable),'pendingFilePath:',pendingFilePath);
-var steps=[];if(plateType)steps.push('plate');if(mapTable.length)steps.push('mapping');steps.push('options','starting');
+var steps=[];if(plateType||spoolTemps)steps.push('plate');if(mapTable.length)steps.push('mapping');steps.push('options','starting');
 psShow(steps);
 bridgeGET('/api/bridge/pending_print',function(d){
 if(d&&d.filename){
 console.log('[Print] pending_print path, filename:',d.filename);
-bridgePOST('/api/bridge/confirm_print',Object.assign({},opts,{extruder_map_table:JSON.stringify(mapTable),plate_type:plateType}),function(r){
+bridgePOST('/api/bridge/confirm_print',Object.assign({},opts,{extruder_map_table:JSON.stringify(mapTable),plate_type:plateType,spoolman_temps:spoolTemps}),function(r){
 if(r&&r.error)psFinish(false,r.error);
 else if(!r)psFinish(false,t('print_failed'));
 else psFinish(true);
 });
 }else{
 console.log('[Print] start_local_print path, file:',pendingFilePath);
-bridgePOST('/api/bridge/start_print',{path:pendingFilePath,auto_bed_leveling:opts.auto_bed_leveling?1:0,flow_calibrate:opts.flow_calibrate?1:0,time_lapse_camera:opts.time_lapse_camera?1:0,extruder_map_table:JSON.stringify(mapTable),plate_type:plateType},function(r){
+bridgePOST('/api/bridge/start_print',{path:pendingFilePath,auto_bed_leveling:opts.auto_bed_leveling?1:0,flow_calibrate:opts.flow_calibrate?1:0,time_lapse_camera:opts.time_lapse_camera?1:0,extruder_map_table:JSON.stringify(mapTable),plate_type:plateType,spoolman_temps:spoolTemps},function(r){
 if(r&&r.error)psFinish(false,r.error);
 else if(!r)psFinish(false,t('print_failed'));
 else psFinish(true);
@@ -1628,8 +1670,8 @@ function applyPrinterConfig(){
 }
 
 </script>
-<script src="gcvt.js?v=5.52.1"></script>
-<script src="device_extras.js?v=5.52.1"></script>
+<script src="gcvt.js?v=5.53.0"></script>
+<script src="device_extras.js?v=5.53.0"></script>
 </body>
 </html>
 

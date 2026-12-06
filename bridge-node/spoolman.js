@@ -533,6 +533,44 @@ class SpoolmanTracker {
     return { changed, loaded };
   }
 
+  /**
+   * Spoolman temperature profile of the spool on each toolhead.
+   * Uses the filament's settings_extruder_temp / settings_bed_temp.
+   * @param {number[]} [tools] physical toolhead indexes (default: all assigned)
+   * @returns {Promise<Object<number, {spoolId, name, material, color, nozzle, bed}>>}
+   */
+  async toolTemps(tools) {
+    const cfg = this.config();
+    if (!cfg.enabled || !cfg.url) return {};
+    const assigned = cfg.tools || {};
+    const wanted = (tools && tools.length ? tools : Object.keys(assigned).map(Number)).filter((t) => assigned[t]);
+    if (!wanted.length) return {};
+    const now = Date.now();
+    if (!this._spoolCache || now - this._spoolCache.at > 30000) {
+      this._spoolCache = { at: now, spools: (await this.client().listSpools()) || [] };
+    }
+    const byId = new Map(this._spoolCache.spools.map((s) => [s.id, s]));
+    const out = {};
+    for (const t of wanted) {
+      let s = byId.get(assigned[t]);
+      if (!s) {
+        try { s = await this.client().getSpool(assigned[t]); } catch (_) { s = null; }
+      }
+      if (!s) continue;
+      const f = s.filament || {};
+      const sum = summarizeSpool(s);
+      out[t] = {
+        spoolId: s.id,
+        name: sum.name,
+        material: f.material || "",
+        color: sum.color,
+        nozzle: Number(f.settings_extruder_temp) > 0 ? Number(f.settings_extruder_temp) : null,
+        bed: Number(f.settings_bed_temp) > 0 ? Number(f.settings_bed_temp) : null,
+      };
+    }
+    return out;
+  }
+
   status() {
     const cfg = this.config();
     return {
