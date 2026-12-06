@@ -1,5 +1,7 @@
 # Snapmaker U1 BambuStudio Compatibility Pack v5.53.0
 
+> **This project has moved to [Justalurker1213/U1-Bridge](https://github.com/Justalurker1213/U1-Bridge).** New releases, including self-update from the Device tab (v5.54.0+), are published there. This repository is archived.
+
 > Fork of [VitasGuo/BambuStudio-SnapmakerU1-Compat](https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat), English-only, with Spoolman filament tracking and security hardening. See [traps.md](traps.md) for the pitfalls log (symptom → cause → fix).
 
 Enables BambuStudio to slice for and print on the Snapmaker U1 with a **native-level device control experience** (via the Bridge server + native print-confirm dialog), supporting LAN direct connection and Tailscale cascade remote printing.
