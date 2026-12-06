@@ -20,7 +20,7 @@ foreach ($f in $bridgeFiles) {
 }
 if (-not (Test-Path (Join-Path $srcWeb "webui.html"))) { throw "Missing source: $srcWeb\webui.html" }
 if (-not (Test-Path $dst)) { throw "Deploy dir not found: $dst" }
-$zip = Get-ChildItem (Join-Path $proj "BambuStudio-SnapmakerU1-v*.zip") | Sort-Object Name -Descending | Select-Object -First 1
+$zip = Get-ChildItem (Join-Path $proj "dist\u1-bridge-v*.zip") | Sort-Object Name -Descending | Select-Object -First 1
 if (-not $zip) { throw "Release zip not found in project root" }
 Write-Host "Release: $($zip.Name)"
 
@@ -49,7 +49,7 @@ Write-Host "[OK] web UI files copied" -ForegroundColor Green
 
 # 3. Deploy new zip, remove all older zips
 Copy-Item $zip.FullName (Join-Path $dst "web\dist\") -Force
-Get-ChildItem (Join-Path $dst "web\dist") -Filter "BambuStudio-SnapmakerU1-v*.zip" | Where-Object { $_.Name -ne $zip.Name } | ForEach-Object {
+Get-ChildItem (Join-Path $dst "web\dist") -Filter "u1-bridge-v*.zip" | Where-Object { $_.Name -ne $zip.Name } | ForEach-Object {
     Remove-Item $_.FullName -Force
     Write-Host "[OK] removed old zip: $($_.Name)" -ForegroundColor Green
 }

@@ -1,12 +1,12 @@
 #!/bin/bash
-# Build the release ZIP: dist/Snapmaker-U1-BambuStudio-v<version>.zip
+# Build the release ZIP: dist/u1-bridge-v<version>.zip
 # Everything sits in one top-level folder so it unzips cleanly. Version comes
 # from bridge-node/package.json. Needs: zip, node.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 VERSION=$(node -p "require('./bridge-node/package.json').version")
-NAME="Snapmaker-U1-BambuStudio-v${VERSION}"
+NAME="u1-bridge-v${VERSION}"
 STAGE="$(mktemp -d)/$NAME"
 OUT="dist/${NAME}.zip"
 

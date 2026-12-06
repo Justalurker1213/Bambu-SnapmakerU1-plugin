@@ -1,9 +1,9 @@
-# Build the release ZIP on Windows: dist\Snapmaker-U1-BambuStudio-v<version>.zip
+# Build the release ZIP on Windows: dist\u1-bridge-v<version>.zip
 # (Same contents as scripts/make-release.sh; version from bridge-node\package.json.)
 $ErrorActionPreference = "Stop"
 $repo = $PSScriptRoot
 $version = (Get-Content "$repo\bridge-node\package.json" -Raw | ConvertFrom-Json).version
-$name = "Snapmaker-U1-BambuStudio-v$version"
+$name = "u1-bridge-v$version"
 New-Item -ItemType Directory -Force -Path "$repo\dist" | Out-Null
 $zipPath = "$repo\dist\$name.zip"
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }

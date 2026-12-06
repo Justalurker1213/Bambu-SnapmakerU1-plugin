@@ -39,7 +39,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "upd-test-"));
 function release(tag, assetVersion, extra = {}) {
   return {
     tag_name: tag, draft: false, prerelease: false, body: `notes ${tag}`, html_url: `https://example/${tag}`,
-    assets: assetVersion ? [{ name: `Snapmaker-U1-BambuStudio-v${assetVersion}.zip`, size: 10, state: "uploaded",
+    assets: assetVersion ? [{ name: `u1-bridge-v${assetVersion}.zip`, size: 10, state: "uploaded",
       browser_download_url: `https://example/${assetVersion}.zip`, digest: "sha256:" + "a".repeat(64) }] : [],
     ...extra,
   };
@@ -111,7 +111,7 @@ function installedBridge() {
 }
 
 function pkgZip(version, pkgVersion = version) {
-  const top = `Snapmaker-U1-BambuStudio-v${version}`;
+  const top = `u1-bridge-v${version}`;
   return makeZip([
     [`${top}/bridge-node/package.json`, JSON.stringify({ version: pkgVersion })],
     [`${top}/bridge-node/update-helper.sh`, "#!/bin/bash\n", 0o755],
@@ -146,7 +146,7 @@ test("start downloads, verifies, unpacks and hands the new package's helper to l
   await u.start();
   await waitFor(() => plan);
   assert.strictEqual(plan.version, "5.54.0");
-  assert.ok(plan.helper.endsWith(path.join("Snapmaker-U1-BambuStudio-v5.54.0", "bridge-node", "update-helper.sh")), plan.helper);
+  assert.ok(plan.helper.endsWith(path.join("u1-bridge-v5.54.0", "bridge-node", "update-helper.sh")), plan.helper);
   assert.ok(fs.existsSync(path.join(plan.pkgDir, "install.sh")));
   await waitFor(() => u.status().state === "installing");
 

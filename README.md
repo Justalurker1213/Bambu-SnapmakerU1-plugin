@@ -14,7 +14,7 @@ This project was developed with Solo by ByteDance, in cooperation with Zhipu AI'
 
 ## Download
 
-Get the latest **`Snapmaker-U1-BambuStudio-v….zip`** from the [Releases page](https://github.com/Justalurker1213/U1-Bridge/releases/latest), unzip it, then:
+Get the latest **`u1-bridge-v….zip`** from the [Releases page](https://github.com/Justalurker1213/U1-Bridge/releases/latest), unzip it, then:
 
 - **Windows:** close BambuStudio and double-click `install.bat`.
 - **Linux:** close BambuStudio and run `./install.sh`.
@@ -145,7 +145,7 @@ chmod +x reinstall.sh
 
 ## Building a release
 
-Run `scripts/make-release.sh` (Linux/macOS) or `make-zip.ps1` (Windows). Both create `dist/Snapmaker-U1-BambuStudio-v<version>.zip` with the version from `bridge-node/package.json`; attach it to a GitHub release tagged `v<version>`.
+Run `scripts/make-release.sh` (Linux/macOS) or `make-zip.ps1` (Windows). Both create `dist/u1-bridge-v<version>.zip` with the version from `bridge-node/package.json`; attach it to a GitHub release tagged `v<version>`.
 
 ---
 

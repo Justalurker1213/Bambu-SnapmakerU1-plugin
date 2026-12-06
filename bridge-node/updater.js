@@ -4,7 +4,7 @@
  *
  * 1. check(): list the GitHub releases of this fork and pick the newest one
  *    that has the release ZIP attached. The version comes from the ZIP's file
- *    name (Snapmaker-U1-BambuStudio-v<version>.zip), not the tag: tags have been
+ *    name (u1-bridge-v<version>.zip), not the tag: tags have been
  *    inconsistent (5.51.1 shipped the 5.52.1 ZIP) and a release without its ZIP
  *    (workflow still running) is skipped.
  * 2. start(): download the ZIP, check its size and SHA-256 against what GitHub
@@ -28,7 +28,7 @@ const zlib = require("zlib");
 const crypto = require("crypto");
 
 const REPO = "Justalurker1213/U1-Bridge";
-const ASSET_RE = /^Snapmaker-U1-BambuStudio-v(\d+\.\d+\.\d+)\.zip$/;
+const ASSET_RE = /^u1-bridge-v(\d+\.\d+\.\d+)\.zip$/;
 const CHECK_CACHE_MS = 30 * 60 * 1000;
 const FORCE_MIN_MS = 10 * 1000;
 const HELPER_STATES = new Set(["launching", "waiting", "installing", "restarting", "done", "failed"]);
