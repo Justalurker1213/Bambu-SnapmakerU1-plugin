@@ -1,5 +1,5 @@
 # install-common.psm1 - Shared functions for install.ps1 / reinstall.ps1 / uninstall.ps1
-# Snapmaker U1 BambuStudio Compatibility Pack v5.53.0
+# Snapmaker U1 BambuStudio Compatibility Pack v5.54.0
 #
 # Convention: functions that originally did `exit 1` now `throw` after printing the
 # user-facing message + Read-Host pause. Callers wrap with `try { ... } catch { exit 1 }`
@@ -23,7 +23,7 @@ function Test-InstallerUnattended { return $script:InstallerUnattended }
 
 # "Press Enter to exit" pause for console runs; no-op when unattended.
 function Wait-ForUser {
-    if (-not $script:InstallerUnattended) { Wait-ForUser | Out-Null }
+    if (-not $script:InstallerUnattended) { Read-Host "Press Enter to exit" | Out-Null }
 }
 
 # ==============================================================================

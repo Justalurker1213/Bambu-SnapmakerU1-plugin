@@ -18,8 +18,9 @@ const filamentTemps = require("./filament_temps");
 const filamentSync = require("./filament_sync");
 const gcodeConvert = require("./gcode_convert");
 const { UploadStatus, progressStream } = require("./upload_status");
+const { Updater } = require("./updater");
 
-const BRIDGE_VERSION = "5.53.0";
+const BRIDGE_VERSION = "5.54.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;
@@ -1062,21 +1063,91 @@ app.get("/api/bridge/cancel_pending.js", (req, res) => {
   res.send(`${cb}(${JSON.stringify({ cancelled: true })});`);
 });
 
+// ── Self-update (About tab; updater.js, update-helper.ps1/.sh, traps.md #169) ──
+
+/** Start the helper that installs the unpacked release and outlives this process. */
+function launchUpdateHelper(plan) {
+  return new Promise((resolve, reject) => {
+    if (plan.platform === "win32") {
+      // Elevated (UAC) because the profiles and Bridge live under Program Files.
+      // Start-Process returns once the prompt is answered and throws if declined.
+      const q = (v) => `"${v}"`; // paths can't contain double quotes on Windows
+      const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", q(plan.helper),
+        "-PkgDir", q(plan.pkgDir), "-StatusFile", q(plan.statusFile), "-Version", plan.version];
+      if (plan.bambuDir) args.push("-BambuDir", q(plan.bambuDir));
+      const argList = args.join(" ").replace(/'/g, "''");
+      const script = `try { Start-Process -FilePath 'powershell.exe' -Verb RunAs -ArgumentList '${argList}' -ErrorAction Stop; exit 0 } ` +
+        `catch { [Console]::Error.WriteLine($_.Exception.Message); exit 5 }`;
+      const ps = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+        "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], { windowsHide: true });
+      let err = "";
+      ps.stderr.on("data", (d) => { err += d; });
+      ps.on("error", reject);
+      ps.on("exit", (code) => {
+        if (code === 0) return resolve();
+        reject(new Error(/cancel/i.test(err)
+          ? "Update cancelled: the Windows permission prompt was declined"
+          : `Couldn't start the updater: ${err.trim() || `exit code ${code}`}`));
+      });
+      return;
+    }
+
+    const env = {
+      UPD_PKG_DIR: plan.pkgDir, UPD_BRIDGE_DIR: plan.bridgeDir, UPD_STATUS_FILE: plan.statusFile,
+      UPD_VERSION: plan.version, UPD_PORT: String(DEFAULT_PORT), UPD_NODE: process.execPath, UPD_OLD_PID: String(process.pid),
+    };
+    if (process.env.INVOCATION_ID) {
+      // Under systemd, `systemctl --user stop` kills everything in our unit, so the
+      // helper runs as its own transient unit.
+      const setenv = Object.entries({ ...env, PATH: process.env.PATH || "/usr/bin:/bin", HOME: os.homedir() })
+        .map(([k, v]) => `--setenv=${k}=${v}`);
+      const sr = spawn("systemd-run", ["--user", "--collect", "--quiet", `--unit=bambustudio-bridge-update-${Date.now()}`,
+        ...setenv, "/bin/bash", plan.helper], { stdio: ["ignore", "ignore", "pipe"] });
+      let err = "";
+      sr.stderr.on("data", (d) => { err += d; });
+      sr.on("error", (e) => reject(new Error(`systemd-run not available (${e.message}); run reinstall.sh from the ZIP instead`)));
+      sr.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`systemd-run failed: ${err.trim() || `exit code ${code}`}`))));
+      return;
+    }
+    const child = spawn("/bin/bash", [plan.helper], { detached: true, stdio: "ignore", env: { ...process.env, ...env } });
+    child.on("error", reject);
+    child.unref();
+    setTimeout(resolve, 100);
+  });
+}
+
+const updater = new Updater({
+  currentVersion: BRIDGE_VERSION,
+  bridgeDir: BRIDGE_DIR,
+  configDir: APPDATA_DIR,
+  // 10 s for the release list, 2 min to start the ZIP download
+  fetch: (url, opts) => fetchWithTimeout(url, opts, url.startsWith("https://api.github.com/") ? 10000 : 120000),
+  launch: launchUpdateHelper,
+  log,
+});
+
+// ?force=1 bypasses the 30-minute cache (the "Check for updates" button)
 app.get("/api/bridge/check_update.js", async (req, res) => {
-  const cb = req.query.cb || "callback";
+  const info = await updater.check({ force: req.query.force === "1" });
+  sendJsonp(req, res, { ...info, local: isLocalRequest(req) });
+});
+
+app.get("/api/bridge/update_status.js", (req, res) => {
+  sendJsonp(req, res, { current: BRIDGE_VERSION, update: updater.status(), lastResult: updater.result() });
+});
+
+// Installs software, so only from this computer (not over Tailscale/LAN or a
+// reverse proxy); the cross-site guard (security.js) already applies.
+app.get("/api/bridge/update_start.js", async (req, res) => {
+  if (!isLocalRequest(req)) {
+    return sendJsonp(req, res, { error: "Updates can only be started on the computer the Bridge runs on" });
+  }
   try {
-    const r = await fetchWithTimeout("https://api.github.com/repos/Justalurker1213/Bambu-SnapmakerU1-plugin/releases/latest", {
-      headers: { "User-Agent": "BambuStudio-Bridge" },
-    }, 8000);
-    if (!r.ok) throw new Error(`GitHub API ${r.status}`);
-    const data = await r.json();
-    const latest = (data.tag_name || "").replace(/^v/, "");
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ latest, current: BRIDGE_VERSION, url: data.html_url || "" })});`);
+    log("INFO", "Update requested via WebUI");
+    const update = await updater.start();
+    sendJsonp(req, res, { ok: true, update });
   } catch (e) {
-    log("WARN", `check_update failed: ${e.message}`);
-    res.type("application/javascript");
-    res.send(`${cb}(${JSON.stringify({ error: e.message })});`);
+    sendJsonp(req, res, { error: e.message, update: updater.status() });
   }
 });
 
@@ -2050,6 +2121,9 @@ if (spoolTracker.config().enabled) {
   log("INFO", `Spoolman tracking enabled → ${spoolTracker.config().url}`);
 }
 log("INFO", `BambuStudio Bridge v${BRIDGE_VERSION} starting on port ${DEFAULT_PORT}`);
+// Look for a new release shortly after start and every 6 hours (About shows a dot)
+setTimeout(() => updater.check().catch(() => {}), 20000).unref();
+setInterval(() => updater.check().catch(() => {}), 6 * 60 * 60 * 1000).unref();
 if (printerConfig.upstream) log("INFO", `Cascade mode: forwarding to upstream bridge ${printerConfig.upstream}`);
 log("INFO", `Web dir: ${WEB_DIR}`);
 log("INFO", `Config: ${CONFIG_FILE}`);

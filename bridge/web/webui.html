@@ -205,6 +205,23 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .map-dropdown-item .dd-dot{width:14px;height:14px;border-radius:50%;flex-shrink:0;border:1px solid rgba(255,255,255,.15)}
 .map-dropdown-item .dd-type{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .map-dropdown-item .dd-match{font-size:11px;flex-shrink:0}
+.upd-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px;color:var(--text2)}
+.upd-card{margin-top:12px;padding:12px 14px;border-radius:8px;font-size:13px;line-height:1.6;border:1px solid var(--border);background:var(--bg);color:var(--text2)}
+.upd-card.new{border-color:var(--warn);background:rgba(255,152,0,.08)}
+.upd-card.ok{border-color:var(--success);background:rgba(76,175,80,.08)}
+.upd-card.err{border-color:var(--danger);background:rgba(244,67,54,.07)}
+.upd-card b{color:var(--text)}
+.upd-notes{margin:8px 0 0;max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12px;font-family:inherit;color:var(--text2);background:var(--panel);border:1px solid var(--border);border-radius:6px;padding:8px 10px}
+.upd-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.upd-bar{height:6px;border-radius:3px;background:var(--border);overflow:hidden;margin-top:8px}
+.upd-bar>div{height:100%;background:var(--primary);transition:width .3s}
+.upd-bar.indet>div{width:35%!important;animation:updind 1.2s ease-in-out infinite}
+@keyframes updind{0%{margin-left:-35%}100%{margin-left:100%}}
+.upd-muted{font-size:12px;color:var(--text3)}
+.nav-item{position:relative}
+.nav-item .upd-dot{position:absolute;top:10px;left:30px;width:8px;height:8px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 2px var(--panel);display:none}
+.nav-item.has-update .upd-dot{display:block}
+#updPill{display:none;margin-left:6px;font-size:11px;font-weight:600;color:#fff;background:var(--warn);padding:2px 8px;border-radius:10px;cursor:pointer;border:none}
 .about-section{margin-bottom:20px;padding:16px;background:var(--panel);border-radius:10px;border:1px solid var(--border)}
 .about-section h3{font-size:14px;font-weight:600;color:var(--text);margin:0 0 10px;padding-bottom:8px;border-bottom:1px solid var(--border)}
 .about-step{display:flex;align-items:flex-start;gap:10px;margin-bottom:8px}
@@ -251,7 +268,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 .bridge-offline-bar button{background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.4);border-radius:6px;padding:4px 12px;cursor:pointer;font-size:12px;white-space:nowrap}
 .bridge-offline-bar button:hover{background:rgba(255,255,255,0.35)}
 </style>
-<link rel="stylesheet" href="gcvt.css?v=5.53.0">
+<link rel="stylesheet" href="gcvt.css?v=5.54.0">
 </head>
 <body>
 <div class="bridge-offline-bar" id="offlineBar">
@@ -270,7 +287,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <div class="nav-item" data-tab="debug" onclick="switchTab('debug')" title="Debug Logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10z"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg><span data-i18n="debug_logs">Debug</span></div>
 <div class="nav-item" data-tab="gcvt" onclick="switchTab('gcvt')" title="G-code Convert"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 1l4 4-4 4"/><path d="M3 11V9a4 4 0 014-4h14"/><path d="M7 23l-4-4 4-4"/><path d="M21 13v2a4 4 0 01-4 4H3"/></svg><span data-i18n="gcode_convert">Convert</span></div>
 <div class="nav-item" data-tab="spools" onclick="switchTab('spools')" title="Spoolman"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/></svg><span>Spools</span></div>
-<div class="nav-item" data-tab="about" onclick="switchTab('about')" title="About"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><span data-i18n="about">About</span></div>
+<div class="nav-item" data-tab="about" id="navAbout" onclick="switchTab('about')" title="About"><span class="upd-dot"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg><span data-i18n="about">About</span></div>
 </div>
 </div>
 
@@ -280,7 +297,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <span class="dev-status" id="connStatus">Loading...</span>
 <span class="dev-ip" id="devIp" style="font-size:13px;color:var(--text3);margin-left:4px"></span>
 <button class="topbar-icon-btn" onclick="showPrinterConfig()" title="Printer Settings" style="background:none;border:none;cursor:pointer;color:var(--text3);padding:2px;margin-left:4px;display:inline-flex;vertical-align:middle"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/></svg></button>
-<span id="devVer" style="font-size:12px;color:var(--text3);margin-left:8px;background:var(--bg);padding:2px 8px;border-radius:4px"></span>
+<span id="devVer" style="font-size:12px;color:var(--text3);margin-left:8px;background:var(--bg);padding:2px 8px;border-radius:4px"></span><button id="updPill" onclick="switchTab('about')" title="A new version is available - open About to update"></button>
 <span class="spacer"></span>
 <svg class="wifi-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12.55a11 11 0 0114.08 0"/><path d="M1.42 9a16 16 0 0121.16 0"/><path d="M8.53 16.11a6 6 0 016.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
 <button class="topbar-refresh" onclick="location.reload()" title="Refresh Page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15"/></svg></button>
@@ -527,6 +544,12 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <div style="font-size:13px;color:var(--text3);margin-top:4px" id="aboutVer"></div>
 </div>
 
+<div class="about-section" id="updateSection">
+<h3>Updates</h3>
+<div class="upd-head"><span>Installed: <b id="updCur" style="color:var(--text)"></b></span><button class="tbtn" id="updCheckBtn" onclick="checkUpdate(true)">Check for updates</button></div>
+<div id="updateStatus"></div>
+</div>
+
 <div class="about-section">
 <h3 data-i18n="about_desc">Description</h3>
 <p style="font-size:13px;color:var(--text2);line-height:1.7" data-i18n="about_desc_text">This compatibility pack enables BambuStudio to control Snapmaker U1 printers with a native-level experience, including print confirmation with filament mapping, camera monitoring, temperature/fan/LED/speed control, and multi-language WebUI.</p>
@@ -582,12 +605,10 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 </div>
 
 <div class="about-section" style="text-align:center;padding-top:8px">
-<div id="updateStatus" style="margin-bottom:12px"></div>
 <div style="font-size:13px;color:var(--text2);margin-bottom:8px">
 <span data-i18n="about_repo_url">Repository URL:</span>
 <div style="margin-top:4px;padding:8px 12px;background:var(--bg);border-radius:6px;font-size:12px;word-break:break-all"><a href="javascript:void(0)" onclick="openExternal('https://github.com/Justalurker1213/Bambu-SnapmakerU1-plugin')" style="color:var(--primary);text-decoration:none;user-select:all">https://github.com/Justalurker1213/Bambu-SnapmakerU1-plugin</a></div>
 </div>
-<div style="margin-top:8px;font-size:12px;color:var(--text3)" data-i18n="about_update_hint">Check GitHub for the latest version and updates</div>
 </div>
 
 </div>
@@ -701,9 +722,9 @@ gcode_info:'G-code Info',estimated_time:'Est. Time',estimated_weight:'Est. Weigh
 about:'About',about_desc:'Description',about_desc_text:'This compatibility pack enables BambuStudio to control Snapmaker U1 printers with a native-level experience, including print confirmation, filament mapping, camera monitoring, device control, Spoolman filament tracking, and G-code Convert (BambuStudio→OrcaSlicer).',
 about_usage:'Usage Guide',about_step1:'Install the compat pack (run install.bat as admin), then restart BambuStudio and add Snapmaker U1 printer',about_step2:'Slice your model, click Print → select Print in the dialog → Bridge shows a confirmation dialog',about_step3:'In the confirmation dialog: review G-code info, adjust filament mapping (auto-matched by type, click dropdown to change), set print options',about_step4:'Start print → monitor progress and camera on the Device tab',about_step5:'Use Control panel for real-time adjustments: extruder/bed temp, fan speed, LED, print speed (5 presets)',about_step6:'Spools: connect Spoolman and assign a spool to each toolhead — filament used is recorded automatically when a print ends',about_step7:'G-code Convert: convert BambuStudio G-code to OrcaSlicer-compatible format for direct printing on U1 device panel',
 about_tips:'Tips',about_tip1:'Filament colors in the dialog are labels from the slicer, not actual colors. Matching is based on filament type (PLA, PETG, TPU, etc.) only.',about_tip2:'Multiple G-code slots can map to the same physical extruder (e.g. 4-color PLA printed with 1 spool).',about_tip3:'If the camera doesn\'t update, try toggling it off and on again.',about_tip4:'BambuStudio updates may overwrite configs — just re-run install.bat to restore.',about_tip5:'Bridge auto-detects printers via mDNS. If detection fails, open http://127.0.0.1:13628 to configure manually.',
-about_github:'View on GitHub',about_update_hint:'Check GitHub for the latest version and updates',
+about_github:'View on GitHub',
 about_repo_url:'Repository URL:',
-update_checking:'Checking for updates...',update_check_fail:'Update check failed',update_available:'New version v{ver} available!',update_manual:'Please visit the repository URL above to download',update_latest:'You are on the latest version',
+
 about_author:'Author',about_ai:'Development Assistant',about_ai_text:'This project was developed with the assistance of ByteDance\'s Solo, using Zhipu AI\'s GLM-5.1 & 5.2.',
 about_license:'Open Source License',about_license_text:'This project is licensed under AGPL-3.0. It references or incorporates code from the following open-source projects:',
 gcode_convert:'Convert'
@@ -736,7 +757,7 @@ function switchTab(tab){
   $('spools-content').style.display=tab==='spools'?'block':'none';
   if(tab==='spools'){var fr=$('spoolsFrame');if(!fr.src||fr.src.indexOf('/spoolman')<0)fr.src='/spoolman?embedded=1';}
   if(tab==='debug') loadDebugLogs();
-  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.53.0';checkUpdate();}
+  if(tab==='about'){$('aboutVer').textContent=$('devVer').textContent||'v5.54.0';$('updCur').textContent=$('aboutVer').textContent;checkUpdate(false);}
   if(tab==='gcvt') gcvtInit();
 }
 
@@ -1159,29 +1180,127 @@ row.className='modal-map-row '+(match?'matched':'mismatched');
 }
 }
 
-function cmpVer(a,b){var pa=a.split('.').map(Number),pb=b.split('.').map(Number);for(var i=0;i<3;i++){var x=pa[i]||0,y=pb[i]||0;if(x>y)return 1;if(x<y)return -1;}return 0;}
 
-var lastUpdateCheck=0;
-function checkUpdate(){
-var now=Date.now();
-if(now-lastUpdateCheck<300000)return;
-lastUpdateCheck=now;
-var el=$('updateStatus');
-if(!el)return;
-el.innerHTML='<span style="color:var(--text3);font-size:12px">'+t('update_checking')+'</span>';
-bridgeGET('/api/bridge/check_update',function(d){
-if(!d||d.error){el.innerHTML='<span style="color:var(--text3);font-size:12px">'+t('update_check_fail')+'</span>';return;}
-if(!d.latest){el.innerHTML='<span style="color:var(--text3);font-size:12px">'+t('update_check_fail')+'</span>';return;}
-var cur=d.current||'0.0.0';
-var c=cmpVer(d.latest,cur);
-if(c>0){
-var repoUrl=d.url||'https://github.com/Justalurker1213/Bambu-SnapmakerU1-plugin';
-el.innerHTML='<div style="padding:10px 16px;background:rgba(255,152,0,.1);border:1px solid #ff9800;border-radius:8px;font-size:13px;color:#ff9800">'+t('update_available').replace('{ver}',d.latest)+'<br><a href="javascript:void(0)" onclick="openExternal(\''+repoUrl+'\')" style="font-size:11px;color:var(--primary);text-decoration:underline">'+t('update_manual')+'</a></div>';
-}else{
-el.innerHTML='<span style="color:#4caf50;font-size:12px">&#10003; '+t('update_latest')+'</span>';
+// ── Self-update (About → Updates; server: updater.js, traps.md #169) ──
+var updInfo=null,updPollId=null,updTarget='',updChecking=false;
+var UPD_BUSY={downloading:1,extracting:1,launching:1,waiting:1,installing:1,restarting:1};
+function fmtMB(b){return (b/1048576).toFixed(1)+' MB';}
+function fmtWhen(ms){if(!ms)return '';var d=new Date(ms);return d.toLocaleDateString()+' '+d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});}
+// Release notes are Markdown: show headings in bold and bullets as dots, drop ** markers
+function fmtNotes(md){
+return escHtml(String(md).replace(/\r/g,'').trim()).split('\n').map(function(l){
+var m=/^#{1,6}\s+(.*)$/.exec(l);if(m)return '<b>'+m[1].replace(/\*\*/g,'')+'</b>';
+return l.replace(/^(\s*)[-*]\s+/,'$1\u2022 ').replace(/\*\*(.+?)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'$1');
+}).join('\n');
 }
+function setUpdateBadge(on,ver){
+var n=$('navAbout');if(n)n.classList.toggle('has-update',!!on);
+var p=$('updPill');if(p){p.style.display=on?'inline-block':'none';p.textContent=on?'Update v'+ver:'';}
+}
+function checkUpdate(force){
+var el=$('updateStatus');
+if(updPollId)return; // an update is running; the poller keeps the card current
+if(updChecking)return;
+updChecking=true;
+var btn=$('updCheckBtn');if(btn&&force){btn.disabled=true;btn.textContent='Checking...';}
+if(el&&(force||!updInfo))el.innerHTML='<div class="upd-muted" style="margin-top:10px">Checking for updates...</div>';
+bridgeGET('/api/bridge/check_update'+(force?'?force=1':''),function(d){
+updChecking=false;
+if(btn){btn.disabled=false;btn.textContent='Check for updates';}
+if(!d){if(el)el.innerHTML='<div class="upd-card err">Couldn\'t reach the Bridge to check for updates.</div>';return;}
+updInfo=d;
+setUpdateBadge(d.newer,d.latest);
+if(d.update&&UPD_BUSY[d.update.state]){updTarget=d.update.version;startUpdatePoll();}
+renderUpdate();
 });
 }
+function lastResultHtml(r){
+if(!r||!r.version||(r.at&&Date.now()-r.at>24*3600*1000))return '';
+if(r.ok)return '<div class="upd-card ok">&#10003; '+escHtml(r.message&&r.message!=='Finishing the update'?r.message:'Updated to v'+r.version)+'</div>';
+return '<div class="upd-card err"><b>The update to v'+escHtml(r.version)+' didn\'t finish.</b><br>'+escHtml(r.error||'')+'</div>';
+}
+function renderUpdate(){
+var el=$('updateStatus'),d=updInfo;if(!el||!d)return;
+if(d.current)$('updCur').textContent='v'+d.current;
+var u=d.update||{state:'idle'};
+if(UPD_BUSY[u.state]){el.innerHTML=updateProgressHtml(u);return;}
+var h=lastResultHtml(d.lastResult);
+if(u.state==='failed'){
+h+='<div class="upd-card err"><b>Update failed.</b><br>'+escHtml(u.error||'Unknown error')+'</div>';
+}
+if(d.error&&!d.latest){
+h+='<div class="upd-card err">Couldn\'t check for updates: '+escHtml(d.error)+'</div>';
+}else if(d.newer){
+h+='<div class="upd-card new"><b>v'+escHtml(d.latest)+' is available</b>'+(d.publishedAt?' <span class="upd-muted">('+escHtml(new Date(d.publishedAt).toLocaleDateString())+')</span>':'');
+if(d.notes)h+='<pre class="upd-notes">'+fmtNotes(d.notes)+'</pre>';
+h+='<div class="upd-actions">';
+if(d.canInstall&&d.local){
+h+='<button class="modal-btn modal-btn-print" style="padding:7px 18px;font-size:13px" onclick="startUpdate()">'+(u.state==='failed'?'Try again':'Update now')+'</button>';
+}
+h+='<a href="javascript:void(0)" onclick="openExternal(\''+escHtml(d.url)+'\')" style="font-size:12px;color:var(--primary)">Release page</a></div>';
+if(!d.canInstall)h+='<div class="upd-muted" style="margin-top:8px">'+escHtml(d.reason)+'</div>';
+else if(!d.local)h+='<div class="upd-muted" style="margin-top:8px">Open the Device tab on the computer the Bridge runs on to update it.</div>';
+else h+='<div class="upd-muted" style="margin-top:8px">'+(d.platform==='win32'
+?'Windows will ask for permission. The update installs when you close BambuStudio; your settings are kept.'
+:'The Bridge restarts on the new version; your settings are kept. Printer profiles aren\'t changed: if the notes mention profile changes, also run reinstall.sh from the release ZIP.')+'</div>';
+h+='</div>';
+}else if(d.latest){
+h+='<div class="upd-muted" style="margin-top:10px;color:var(--success)">&#10003; You\'re on the latest version'+(d.checkedAt?' <span class="upd-muted">(checked '+escHtml(fmtWhen(d.checkedAt))+')</span>':'')+'</div>';
+}
+el.innerHTML=h;
+}
+function updateProgressHtml(u){
+var v=escHtml(u.version||updTarget),title='',detail='',pct=-1,win=updInfo&&updInfo.platform==='win32';
+switch(u.state){
+case 'downloading':title='Downloading v'+v+'...';if(u.total){pct=Math.min(100,Math.round(100*(u.received||0)/u.total));detail=fmtMB(u.received||0)+' of '+fmtMB(u.total);}break;
+case 'extracting':title='Checking and unpacking v'+v+'...';break;
+case 'launching':title=win?'Approve the Windows permission prompt':'Starting the installer...';detail=win?'Look for the "Do you want to allow this app to make changes" prompt (it may be behind this window).':'';break;
+case 'waiting':title='v'+v+' is ready to install';detail='Close BambuStudio to finish. The update window installs it, then offers to reopen BambuStudio. To cancel, close that window.';pct=100;break;
+case 'installing':title='Installing v'+v+'...';detail=escHtml(u.message||'');break;
+case 'restarting':title='Restarting the Bridge on v'+v+'...';detail='This page reloads when it\'s back.';break;
+}
+return '<div class="upd-card new"><b>'+title+'</b>'+(detail?'<div class="upd-muted" style="margin-top:4px">'+detail+'</div>':'')
++'<div class="upd-bar'+(pct<0?' indet':'')+'"><div style="width:'+(pct<0?0:pct)+'%"></div></div></div>';
+}
+function startUpdate(){
+var st=(D.print_stats&&D.print_stats.state)||'';
+if((st==='printing'||st==='paused')&&!confirm('A print is running. It keeps going on the printer, but the Bridge restarts during the update. Update anyway?'))return;
+updTarget=updInfo?updInfo.latest:'';
+var el=$('updateStatus');if(el)el.innerHTML=updateProgressHtml({state:'downloading',version:updTarget});
+bridgeGET('/api/bridge/update_start',function(d){
+if(!d){if(updInfo)updInfo.update={state:'failed',error:'The Bridge didn\'t answer.'};renderUpdate();return;}
+if(d.error){updInfo.update=d.update&&UPD_BUSY[d.update.state]?d.update:{state:'failed',error:d.error};renderUpdate();if(UPD_BUSY[updInfo.update.state])startUpdatePoll();return;}
+updInfo.update=d.update;renderUpdate();startUpdatePoll();
+});
+}
+var updMissed=0;
+function startUpdatePoll(){
+if(updPollId)return;
+updMissed=0;
+updPollId=setInterval(function(){
+bridgeGET('/api/bridge/update_status',function(d){
+if(!d){ // Bridge restarting
+updMissed++;
+if(updInfo&&updInfo.update&&updInfo.update.state!=='restarting'&&updMissed>2){updInfo.update={state:'restarting',version:updTarget};renderUpdate();}
+if(updMissed>120){clearInterval(updPollId);updPollId=null;updInfo.update={state:'failed',error:'The Bridge hasn\'t come back after 2 minutes. Check bridge.log, or reinstall from the release ZIP.'};renderUpdate();}
+return;
+}
+updMissed=0;
+if(updTarget&&d.current===updTarget){ // new version is running
+clearInterval(updPollId);updPollId=null;
+updInfo.update={state:'idle'};updInfo.lastResult={ok:true,version:updTarget,at:Date.now()};updInfo.newer=false;
+setUpdateBadge(false);renderUpdate();
+setTimeout(function(){location.reload();},1500);
+return;
+}
+updInfo.update=d.update;if(d.lastResult)updInfo.lastResult=d.lastResult;
+if(!UPD_BUSY[d.update.state]){clearInterval(updPollId);updPollId=null;}
+renderUpdate();
+});
+},1000);
+}
+// Quiet check shortly after load: the About dot and the version pill
+setTimeout(function(){checkUpdate(false);},4000);
 
 function toggleDropdown(idx){
 var list=document.getElementById('ddList'+idx);
@@ -1670,8 +1789,8 @@ function applyPrinterConfig(){
 }
 
 </script>
-<script src="gcvt.js?v=5.53.0"></script>
-<script src="device_extras.js?v=5.53.0"></script>
+<script src="gcvt.js?v=5.54.0"></script>
+<script src="device_extras.js?v=5.54.0"></script>
 </body>
 </html>
 

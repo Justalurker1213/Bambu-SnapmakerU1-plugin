@@ -1,4 +1,4 @@
-# Snapmaker U1 BambuStudio Compatibility Pack v5.53.0
+# Snapmaker U1 BambuStudio Compatibility Pack v5.54.0
 
 > Fork of [VitasGuo/BambuStudio-SnapmakerU1-Compat](https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat), English-only, with Spoolman filament tracking and security hardening. See [traps.md](traps.md) for the pitfalls log (symptom → cause → fix).
 
@@ -18,6 +18,8 @@ Get the latest **`Snapmaker-U1-BambuStudio-v….zip`** from the [Releases page](
 - **Linux:** close BambuStudio and run `./install.sh`.
 
 (Downloading the repository with GitHub's green "Code" button also works.)
+
+**Updating:** from v5.54.0 on, open the Device tab → **About** → **Updates**. The Bridge checks for new releases on its own (an orange **Update** pill appears next to the version) and **Update now** installs it. See [Updating](#updating).
 
 ---
 
@@ -109,6 +111,17 @@ The install script automatically:
 
 > If you select **Upload**, the file is only uploaded to the printer without auto-starting the print. You can start the print manually from the WebUI in the Device tab.
 
+### Updating
+
+From v5.54.0, the Bridge updates itself. It checks this fork's GitHub releases shortly after it starts and every 6 hours; when there's a newer version, the Device tab shows an orange **Update vX** pill and a dot on **About**. Open **About → Updates** to see the release notes, check again with **Check for updates**, and press **Update now**.
+
+The Bridge downloads the release ZIP, checks its size and SHA-256 against GitHub's, unpacks it into your Bridge settings folder (`update/`) and then:
+
+- **Windows:** Windows asks for permission (the profiles and Bridge live in BambuStudio's folder under Program Files). A small window opens and waits for you to **close BambuStudio**; then it runs the new `install.ps1` unattended, which keeps your settings and auto-start choice, and offers to reopen BambuStudio. To cancel, close that window before closing BambuStudio. Approve the prompt with your own Windows account.
+- **Linux:** the new Bridge is prepared next to the current one, its dependencies installed, and the Bridge restarted on it. The page reloads when it's back. If the new version doesn't start, the previous one is put back. Printer profiles are not changed (they may need `sudo`); if a release's notes mention profile changes, run `./reinstall.sh` from its ZIP.
+
+Updates can only be started from the computer the Bridge runs on, not over Tailscale or the LAN. The result shows in **About** after the restart; details are in `update/update-install.log` in the Bridge settings folder. Installing from the ZIP as before (`install.bat` / `install.sh` over your existing install) still works.
+
 ### Uninstall
 
 **Windows**: Right-click `uninstall.bat` → **Run as administrator**. The script cleans up configuration, Bridge, and caches, preserving user-defined filament presets.
@@ -185,6 +198,8 @@ BambuStudio-SnapmakerU1-Compat/
 │   ├── security.js                 # Request guards + G-code input validation
 │   ├── dialog.js                   # Native dialog
 │   ├── netUtils.js                 # Request source detection (remote print routing, v5.44.0+)
+│   ├── updater.js                  # Check for updates / Update now (v5.54.0+)
+│   ├── update-helper.ps1 / .sh     # Finish an update after the Bridge hands off
 │   ├── package.json                # Dependency declarations
 │   └── test/                       # Unit tests (npm test)
 └── bridge/                         # WebUI resources
@@ -405,6 +420,7 @@ A: This was fixed in v5.18.1; the install script no longer deletes user-defined 
 
 ## Version History
 
+- **v5.54.0** (2026-12-06) - **Check for updates / Update now** in About: the Bridge finds new releases, downloads and verifies the ZIP, and installs it (Windows: after you close BambuStudio; Linux: in place, with rollback) (traps.md #169). Fixes: the Linux launcher no longer treats `NODE_PATH` (Node's module-folder variable) as the node program, which stopped the Bridge from starting where it's set; console installs no longer crash at "Press Enter to exit"
 - **v5.53.0** (2026-12-06) - Filament mapping fixes: the Confirm Print dialog lists only the filaments the G-code really prints with (from the Bridge's own scan, not Moonraker's metadata, which can still be unparsed right after an upload), keeps your toolhead picks if it redraws, and the Bridge now waits for the printer's real reply and reads the map back before starting, so a rejected or ignored map stops the print with an error instead of printing on the wrong toolhead (traps.md #168). New: **Use Spoolman temperatures** prints with the nozzle/bed temperatures of the mapped spools
 - **v5.52.1** (2026-12-03) - Faster Start Print: filament mapping is sent to the printer in one command batch instead of one connection per toolhead (traps.md #167)
 - **v5.52.0** (2026-12-03) - Start Print progress in the Confirm Print dialog: instead of "Calibrating...", it shows each step (build plate re-target with download/upload MB, filament mapping, print options, starting) with a progress bar and step strip; errors appear inline (traps.md #166)
