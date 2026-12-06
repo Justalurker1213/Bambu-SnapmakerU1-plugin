@@ -1,6 +1,8 @@
-# Snapmaker U1 BambuStudio Compatibility Pack v5.54.0
+# U1 Bridge v5.54.0
 
-> Fork of [VitasGuo/BambuStudio-SnapmakerU1-Compat](https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat), English-only, with Spoolman filament tracking and security hardening. See [traps.md](traps.md) for the pitfalls log (symptom → cause → fix).
+Snapmaker U1 support for BambuStudio (the "Snapmaker U1 BambuStudio Compatibility Pack").
+
+> Based on [VitasGuo/BambuStudio-SnapmakerU1-Compat](https://github.com/VitasGuo/BambuStudio-SnapmakerU1-Compat) (AGPL-3.0; its history is kept here), now developed separately: English-only, with Spoolman filament tracking, self-update and security hardening. See [traps.md](traps.md) for the pitfalls log (symptom → cause → fix).
 
 Enables BambuStudio to slice for and print on the Snapmaker U1 with a **native-level device control experience** (via the Bridge server + native print-confirm dialog), supporting LAN direct connection and Tailscale cascade remote printing.
 
@@ -12,7 +14,7 @@ This project was developed with Solo by ByteDance, in cooperation with Zhipu AI'
 
 ## Download
 
-Get the latest **`Snapmaker-U1-BambuStudio-v….zip`** from the [Releases page](https://github.com/Justalurker1213/Bambu-SnapmakerU1-plugin/releases/latest), unzip it, then:
+Get the latest **`Snapmaker-U1-BambuStudio-v….zip`** from the [Releases page](https://github.com/Justalurker1213/U1-Bridge/releases/latest), unzip it, then:
 
 - **Windows:** close BambuStudio and double-click `install.bat`.
 - **Linux:** close BambuStudio and run `./install.sh`.
@@ -177,7 +179,7 @@ Run `scripts/make-release.sh` (Linux/macOS) or `make-zip.ps1` (Windows). Both cr
 ### Directory Structure
 
 ```
-BambuStudio-SnapmakerU1-Compat/
+U1-Bridge/
 ├── install.bat / install.ps1       # Install scripts
 ├── reinstall.bat / reinstall.ps1   # Reinstall scripts
 ├── uninstall.bat / uninstall.ps1   # Uninstall scripts

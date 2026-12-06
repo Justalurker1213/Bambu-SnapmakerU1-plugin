@@ -27,7 +27,7 @@ const path = require("path");
 const zlib = require("zlib");
 const crypto = require("crypto");
 
-const REPO = "Justalurker1213/Bambu-SnapmakerU1-plugin";
+const REPO = "Justalurker1213/U1-Bridge";
 const ASSET_RE = /^Snapmaker-U1-BambuStudio-v(\d+\.\d+\.\d+)\.zip$/;
 const CHECK_CACHE_MS = 30 * 60 * 1000;
 const FORCE_MIN_MS = 10 * 1000;
