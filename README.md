@@ -1,4 +1,4 @@
-# U1 Bridge v5.54.0
+# U1 Bridge v1.0.0
 
 Snapmaker U1 support for BambuStudio (the "Snapmaker U1 BambuStudio Compatibility Pack").
 
@@ -21,7 +21,7 @@ Get the latest **`Snapmaker-U1-BambuStudio-v….zip`** from the [Releases page](
 
 (Downloading the repository with GitHub's green "Code" button also works.)
 
-**Updating:** from v5.54.0 on, open the Device tab → **About** → **Updates**. The Bridge checks for new releases on its own (an orange **Update** pill appears next to the version) and **Update now** installs it. See [Updating](#updating).
+**Updating:** from v1.0.0 on, open the Device tab → **About** → **Updates**. The Bridge checks for new releases on its own (an orange **Update** pill appears next to the version) and **Update now** installs it. See [Updating](#updating).
 
 ---
 
@@ -115,7 +115,7 @@ The install script automatically:
 
 ### Updating
 
-From v5.54.0, the Bridge updates itself. It checks this fork's GitHub releases shortly after it starts and every 6 hours; when there's a newer version, the Device tab shows an orange **Update vX** pill and a dot on **About**. Open **About → Updates** to see the release notes, check again with **Check for updates**, and press **Update now**.
+From v1.0.0, the Bridge updates itself. It checks this project's GitHub releases shortly after it starts and every 6 hours; when there's a newer version, the Device tab shows an orange **Update vX** pill and a dot on **About**. Open **About → Updates** to see the release notes, check again with **Check for updates**, and press **Update now**.
 
 The Bridge downloads the release ZIP, checks its size and SHA-256 against GitHub's, unpacks it into your Bridge settings folder (`update/`) and then:
 
@@ -200,7 +200,7 @@ U1-Bridge/
 │   ├── security.js                 # Request guards + G-code input validation
 │   ├── dialog.js                   # Native dialog
 │   ├── netUtils.js                 # Request source detection (remote print routing, v5.44.0+)
-│   ├── updater.js                  # Check for updates / Update now (v5.54.0+)
+│   ├── updater.js                  # Check for updates / Update now (v1.0.0+)
 │   ├── update-helper.ps1 / .sh     # Finish an update after the Bridge hands off
 │   ├── package.json                # Dependency declarations
 │   └── test/                       # Unit tests (npm test)
@@ -425,7 +425,7 @@ A: This was fixed in v5.18.1; the install script no longer deletes user-defined 
 
 ## Version History
 
-- **v5.54.0** (2026-12-06) - **Check for updates / Update now** in About: the Bridge finds new releases, downloads and verifies the ZIP, and installs it (Windows: after you close BambuStudio; Linux: in place, with rollback) (traps.md #169). Fixes: the Linux launcher no longer treats `NODE_PATH` (Node's module-folder variable) as the node program, which stopped the Bridge from starting where it's set; console installs no longer crash at "Press Enter to exit". Security fixes from a review (traps.md #170): the printer API key could be sent to another host through the WebUI proxy or a remote settings change; settings, restart and opening links are now limited to this computer; JSONP callbacks, printer addresses and G-code colors are validated. UI: Debug tab layout, speed buttons overlapping the toolhead panel, clearer printer status wording
+- **v1.0.0** (2026-12-06) - First release as **U1 Bridge** (versions restart at 1.0.0; the 5.x entries below are from the original project and the fork). **Check for updates / Update now** in About: the Bridge finds new releases, downloads and verifies the ZIP, and installs it (Windows: after you close BambuStudio; Linux: in place, with rollback) (traps.md #169). Fixes: the Linux launcher no longer treats `NODE_PATH` (Node's module-folder variable) as the node program, which stopped the Bridge from starting where it's set; console installs no longer crash at "Press Enter to exit". Security fixes from a review (traps.md #170): the printer API key could be sent to another host through the WebUI proxy or a remote settings change; settings, restart and opening links are now limited to this computer; JSONP callbacks, printer addresses and G-code colors are validated. UI: Debug tab layout, speed buttons overlapping the toolhead panel, clearer printer status wording
 - **v5.53.0** (2026-12-06) - Filament mapping fixes: the Confirm Print dialog lists only the filaments the G-code really prints with (from the Bridge's own scan, not Moonraker's metadata, which can still be unparsed right after an upload), keeps your toolhead picks if it redraws, and the Bridge now waits for the printer's real reply and reads the map back before starting, so a rejected or ignored map stops the print with an error instead of printing on the wrong toolhead (traps.md #168). New: **Use Spoolman temperatures** prints with the nozzle/bed temperatures of the mapped spools
 - **v5.52.1** (2026-12-03) - Faster Start Print: filament mapping is sent to the printer in one command batch instead of one connection per toolhead (traps.md #167)
 - **v5.52.0** (2026-12-03) - Start Print progress in the Confirm Print dialog: instead of "Calibrating...", it shows each step (build plate re-target with download/upload MB, filament mapping, print options, starting) with a progress bar and step strip; errors appear inline (traps.md #166)

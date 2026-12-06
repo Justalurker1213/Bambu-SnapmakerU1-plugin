@@ -1,8 +1,8 @@
 #!/bin/bash
-# Snapmaker U1 BambuStudio Compatibility Pack v5.46.0 - Linux Installer
+# U1 Bridge v1.0.0 - Linux Installer
 set -e
 
-VERSION="5.54.0"
+VERSION="1.0.0"
 BRIDGE_PORT=13628
 
 # Colors
@@ -23,7 +23,7 @@ BRIDGE_DATA_DIR="$XDG_DATA/BambuStudio-Bridge"
 
 echo ""
 cyan "  ======================================================"
-cyan "    Snapmaker U1 BambuStudio Compatibility Pack v${VERSION}"
+cyan "    U1 Bridge v${VERSION}"
 cyan "  ======================================================"
 echo ""
 

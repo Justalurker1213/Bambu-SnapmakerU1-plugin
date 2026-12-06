@@ -20,7 +20,7 @@ const gcodeConvert = require("./gcode_convert");
 const { UploadStatus, progressStream } = require("./upload_status");
 const { Updater } = require("./updater");
 
-const BRIDGE_VERSION = "5.54.0";
+const BRIDGE_VERSION = "1.0.0";
 // BRIDGE_PORT env override (e.g. running a second local Bridge for testing)
 const DEFAULT_PORT = parseInt(process.env.BRIDGE_PORT, 10) || 13628;
 const MOONRAKER_TIMEOUT = 10000;

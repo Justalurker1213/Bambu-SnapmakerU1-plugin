@@ -1,5 +1,5 @@
 #!/bin/bash
-# Snapmaker U1 BambuStudio Compatibility Pack v5.54.0 - Linux Reinstaller
+# U1 Bridge v1.0.0 - Linux Reinstaller
 # Stops Bridge, uninstalls, then reinstalls in one step
 set -e
 
@@ -15,7 +15,7 @@ green()  { echo -e "\033[32m$*\033[0m"; }
 
 echo ""
 cyan "  ======================================================"
-cyan "    BambuStudio Compatibility Pack - Linux Reinstaller"
+cyan "    U1 Bridge - Linux Reinstaller"
 cyan "  ======================================================"
 echo ""
 
