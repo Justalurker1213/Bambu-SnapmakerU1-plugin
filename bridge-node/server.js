@@ -11,7 +11,7 @@ const fetch = require("node-fetch");
 const compression = require("compression");
 const { showPrintDialog, cancelActiveDialog } = require("./dialog");
 const { isLocalRequest } = require("./netUtils");
-const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable } = require("./security");
+const { requestGuard, wsVerifyClient, isSafeGcodeFilename, parseExtruderMapTable, isSafeJsonpCallback, isValidPrinterHost, normalizeUpstreamUrl, escapeHtml } = require("./security");
 const spoolman = require("./spoolman");
 const plate = require("./plate");
 const filamentTemps = require("./filament_temps");
@@ -83,7 +83,10 @@ function loadConfig() {
 }
 
 function saveConfig() {
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(printerConfig, null, 2), "utf-8");
+  // Holds the Moonraker API key: owner-only on Linux (no effect on Windows,
+  // where %APPDATA% is already per-user)
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(printerConfig, null, 2), { encoding: "utf-8", mode: 0o600 });
+  try { fs.chmodSync(CONFIG_FILE, 0o600); } catch (_) {}
 }
 
 // ── Upstream target (v5.46.0 cascade mode) ──
@@ -672,6 +675,29 @@ app.set("etag", false);
 // Runs before body parsing and every route: state-changing endpoints are plain
 // GETs (JSONP), so method-based CSRF protection would not cover them.
 app.use(requestGuard(() => printerConfig.allowedHosts, log));
+// JSONP callback names are echoed into JavaScript; only plain identifiers.
+app.use((req, res, next) => {
+  if (req.query.cb !== undefined && !isSafeJsonpCallback(req.query.cb)) {
+    return res.status(400).type("text/plain").send("Bad callback name");
+  }
+  next();
+});
+
+/**
+ * Settings changes and actions on this computer (open a browser or folder,
+ * restart, remote-access mode) only from this computer. With remote access on,
+ * other devices on the tailnet/LAN reach every endpoint without a password;
+ * printing and the Device tab keep working for them, these don't. Sends the
+ * JSONP error and returns false when the request is remote.
+ */
+function requireLocal(req, res, what) {
+  if (isLocalRequest(req)) return true;
+  log("WARN", `Refused ${what} from ${req.socket.remoteAddress}${req.headers["x-forwarded-for"] ? ` (via proxy for ${req.headers["x-forwarded-for"]})` : ""}`);
+  const cb = req.query.cb || "callback";
+  res.type("application/javascript");
+  res.send(`${cb}(${JSON.stringify({ ok: false, error: `${what} only works on the computer the Bridge runs on` })});`);
+  return false;
+}
 // v5.47.0: gzip responses ≥1KB for clients that send accept-encoding (the
 // upstream Bridge's node-fetch always does). Cuts cross-Tailscale transfer
 // of file listings / G-code text by ~70-80%. Already-compressed payloads
@@ -748,11 +774,14 @@ app.get(["/", "/webui.html"], (req, res) => {
   // Always reload the saved config first so this page reflects the current state
   loadConfig();
 
-  // Apply query-param updates (upstream: cascade to another Bridge; host: direct printer)
-  if (upstream !== undefined && String(upstream).trim()) {
-    printerConfig.upstream = String(upstream).trim().replace(/\/+$/, "");
+  // Apply query-param updates (upstream: cascade to another Bridge; host: direct
+  // printer) — from this computer only, and only well-formed values (the
+  // address is shown on pages and used in URLs).
+  const local = isLocalRequest(req);
+  if (local && upstream !== undefined && normalizeUpstreamUrl(upstream)) {
+    printerConfig.upstream = normalizeUpstreamUrl(upstream);
     saveConfig();
-  } else if (host) {
+  } else if (local && host && isValidPrinterHost(String(host))) {
     printerConfig.host = host;
     printerConfig.port = parseInt(port) || 80;
     printerConfig.apikey = apikey || "";
@@ -813,6 +842,7 @@ app.get("/api/bridge/config.js", (req, res) => {
 // recommended) | "0.0.0.0" (all interfaces). Requires a bridge restart.
 // Legacy `enabled` param is still accepted: 1 → tailnet, 0 → 127.0.0.1.
 app.get("/api/bridge/set_remote_access.js", (req, res) => {
+  if (!requireLocal(req, res, "Changing remote access")) return;
   const cb = req.query.cb || "callback";
   res.type("application/javascript");
   try {
@@ -858,14 +888,15 @@ app.get("/api/bridge/tailscale_status.js", async (req, res) => {
 //   target=printer&host=..&port=..   → direct printer (default, legacy
 //                                     no-target calls behave the same)
 app.get("/api/bridge/save_config.js", (req, res) => {
+  // Remote: a changed printer address would receive the saved API key
+  if (!requireLocal(req, res, "Changing the connection")) return;
   const cb = req.query.cb || "callback";
   res.type("application/javascript");
   try {
     const target = req.query.target || (req.query.url ? "upstream" : "printer");
     if (target === "upstream") {
-      const url = (req.query.url || "").trim().replace(/\/+$/, "");
-      if (!url) throw new Error("url is required");
-      if (!/^https?:\/\//i.test(url)) throw new Error("url must start with http:// or https://");
+      const url = normalizeUpstreamUrl(req.query.url);
+      if (!url) throw new Error("Enter the remote Bridge address as http(s)://host[:port]");
       printerConfig.upstream = url;
       saveConfig();
       log("INFO", `Connection target: upstream bridge ${url}`);
@@ -874,6 +905,7 @@ app.get("/api/bridge/save_config.js", (req, res) => {
     }
     const host = (req.query.host || "").trim();
     if (!host) throw new Error("host is required");
+    if (!isValidPrinterHost(host)) throw new Error("Enter the printer's IP address or host name (no http:// or port)");
     printerConfig.host = host;
     printerConfig.port = parseInt(req.query.port) || 80;
     printerConfig.upstream = "";
@@ -915,8 +947,14 @@ app.get("/api/bridge/pending_print", (req, res) => {
 });
 
 app.get("/api/bridge/proxy.js", async (req, res) => {
-  const targetPath = req.query.path || "";
+  const targetPath = String(req.query.path || "");
   const cb = req.query.cb || "callback";
+  // Must be a path on the printer: "@host/..." or "//host/..." after the base
+  // URL would send the request (and the Moonraker API key) to another host.
+  if (!/^\/(?!\/)[^\s\\@]*$/.test(targetPath)) {
+    res.type("application/javascript");
+    return res.send(`${cb}(null);`);
+  }
   if (!hasUpstreamTarget()) {
     res.type("application/javascript");
     res.send(`${cb}(null);`);
@@ -952,7 +990,7 @@ app.get("/api/bridge/init-data.js", async (req, res) => {
   } catch (e) {
     log("ERROR", `Init data JS error: ${e.message}`);
     res.type("application/javascript");
-    res.send(`console.error('[Bridge] Init data failed: ${e.message}');`);
+    res.send(`console.error(${JSON.stringify(`[Bridge] Init data failed: ${e.message}`)});`);
   }
 });
 
@@ -1188,6 +1226,8 @@ function openPathExternally(target) {
 }
 
 app.get("/api/bridge/open_external.js", async (req, res) => {
+  // Remote viewers already opened the link in their own browser (window.open)
+  if (!requireLocal(req, res, "Opening links on this computer")) return;
   const cb = req.query.cb || "callback";
   const url = req.query.url;
   if (!url || !/^https?:\/\//i.test(url)) {
@@ -1320,6 +1360,7 @@ app.get("/api/bridge/debug/logs.js", (req, res) => {
 });
 
 app.get("/api/bridge/restart.js", (req, res) => {
+  if (!requireLocal(req, res, "Restarting the Bridge")) return;
   const cb = req.query.cb || "callback";
   log("INFO", "Bridge restart requested via WebUI");
   res.type("application/javascript");
@@ -1919,6 +1960,7 @@ app.get("/api/gcode/upload_to_printer.js", async (req, res) => {
 });
 
 app.get("/api/gcode/open_folder.js", async (req, res) => {
+  if (!requireLocal(req, res, "Opening the G-code folder")) return;
   const gcodeDir = gcodeConvert.GCODE_DIR();
   fs.mkdirSync(gcodeDir, { recursive: true });
   const err = await openPathExternally(gcodeDir);
@@ -2007,7 +2049,7 @@ function renderSetupPage() {
 function renderFallbackPage() {
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>BambuStudio Bridge</title>
 <style>body{font-family:system-ui,sans-serif;background:#1a1a2e;color:#e0e0e0;display:flex;justify-content:center;align-items:center;min-height:100vh;margin:0}.card{background:#16213e;border-radius:16px;padding:40px;max-width:480px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,.3)}h1{color:#0f8bff;margin:0 0 8px;font-size:24px}.info{color:#888;margin:0 0 16px;font-size:14px}a{color:#0f8bff}</style></head><body>
-<div class="card"><h1>&#x1F50C; BambuStudio Bridge</h1><p class="info">Connected to <b>${getBaseUrl()}</b></p><p class="info">Fluidd frontend not found. Access printer directly:<br><a href="${getBaseUrl()}">${getBaseUrl()}</a></p></div></body></html>`;
+<div class="card"><h1>&#x1F50C; BambuStudio Bridge</h1><p class="info">Connected to <b>${escapeHtml(getBaseUrl())}</b></p><p class="info">Fluidd frontend not found. Access printer directly:<br><a href="${escapeHtml(getBaseUrl())}">${escapeHtml(getBaseUrl())}</a></p></div></body></html>`;
 }
 
 const server = http.createServer(app);

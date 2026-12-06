@@ -376,6 +376,14 @@ function Resolve-NodePath {
                     Write-Host "  Downloading $($msiMatch.Value)..." -ForegroundColor White
                     Invoke-WebRequest -Uri $msiUrl -OutFile $nodeMsi -UseBasicParsing -TimeoutSec 120
                     Write-Host "  Downloaded to $nodeMsi" -ForegroundColor Green
+                    # It runs as administrator: only if Windows confirms it's Node.js's signed installer
+                    $sig = Get-AuthenticodeSignature -FilePath $nodeMsi
+                    $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { "" }
+                    if ($sig.Status -ne "Valid" -or $signer -notmatch "OpenJS Foundation") {
+                        Remove-Item $nodeMsi -Force -ErrorAction SilentlyContinue
+                        throw "The downloaded Node.js installer is not signed by the OpenJS Foundation (status: $($sig.Status))"
+                    }
+                    Write-Host "  Signature OK ($($sig.SignerCertificate.GetNameInfo('SimpleName', $false)))" -ForegroundColor DarkGray
                     Write-Host "  Launching Node.js installer..." -ForegroundColor White
                     Start-Process msiexec.exe -ArgumentList "/i", "`"$nodeMsi`"", "/qn", "/norestart" -Verb RunAs -Wait
                     $nodeExe2 = Get-Command node -ErrorAction SilentlyContinue

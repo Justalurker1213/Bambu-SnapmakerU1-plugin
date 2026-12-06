@@ -57,7 +57,7 @@ function initGcvt(){
 <!-- Info banner -->\
 <div style="padding:8px 16px;background:rgba(33,150,243,.06);border-bottom:1px solid rgba(33,150,243,.12);flex-shrink:0;font-size:12px;color:var(--text2);line-height:1.6;">\
 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--primary)" stroke-width="2" style="vertical-align:-2px;margin-right:4px;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>\
-'+'Convert BambuStudio + Snapmaker U1 G-code to OrcaSlicer U1 compatible format for direct touchscreen printing. Converts: layer marker '+'<code>; FEATURE:</code>'+' → '+'<code>;TYPE:</code>'+', restructures layout, replaces start g-code.'+'\
+'+'Only needed to start a BambuStudio file from the U1\'s own touchscreen, which rejects BambuStudio G-code. Printing from BambuStudio works without this. The converter rewrites the layer markers ('+'<code>; FEATURE:</code>'+' → '+'<code>;TYPE:</code>'+'), the file layout and the start G-code to match OrcaSlicer.'+'\
 </div>\
 \
 <!-- Convert result bar -->\

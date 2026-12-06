@@ -391,11 +391,11 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <span class="ctrl-val" id="fan2Val">0%</span>
 <input type="range" class="ctrl-slider" id="fan2Slider" min="0" max="100" value="0" oninput="onFanSlider('fan_generic cavity_fan',this.value)">
 </div>
-<div class="ctrl-row">
+<div class="ctrl-row" style="flex-wrap:wrap">
 <div class="ctrl-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--success)" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12,6 12,12 16,14"/></svg></div>
 <span class="ctrl-label" data-i18n="speed">Speed</span>
 <span class="ctrl-val" id="speedVal">100%</span>
-<div class="ctrl-btns" style="flex:1;display:flex;gap:4px;justify-content:flex-end;">
+<div class="ctrl-btns" style="flex:1 0 100%;min-width:0;display:flex;flex-wrap:wrap;gap:4px;padding-left:28px;">
 <button class="tbtn" onclick="setSpeed(50)" data-speed="50">50%</button>
 <button class="tbtn" onclick="setSpeed(80)" data-speed="80">80%</button>
 <button class="tbtn active" onclick="setSpeed(100)" data-speed="100">100%</button>
@@ -521,7 +521,7 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <div id="fluidd-content" style="display:none; width:100%; height:100%;">
   <iframe src="/fluidd/" style="width:100%; height:100%; border:none;"></iframe>
 </div>
-<div id="debug-content" style="display:none; width:100%; height:100%; overflow:hidden;">
+<div id="debug-content" style="display:none; flex-direction:column; width:100%; height:100%; overflow:hidden;">
   <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1a1a2e;border-bottom:1px solid #2a2a3e;">
     <span style="color:#0f8bff;font-weight:600;font-size:13px;" data-i18n="debug_logs">Debug Logs</span>
     <span style="color:#888;font-size:11px;" id="dbgCount"></span>
@@ -582,7 +582,8 @@ html,body{width:100%;height:100%;overflow:hidden;font-family:'Segoe UI',system-u
 <div class="about-section">
 <h3 data-i18n="about_author">Author</h3>
 <div style="font-size:13px;color:var(--text2);line-height:1.8">
-<div>Developed by <strong style="color:var(--text)">Vitas Guo</strong></div>
+<div>Original project by <strong style="color:var(--text)">Vitas Guo</strong></div>
+<div>This fork is maintained by <strong style="color:var(--text)">Justalurker1213</strong></div>
 </div>
 </div>
 
@@ -656,6 +657,8 @@ s.src=url+(url.indexOf('?')>=0?'&':'?')+'cb='+cbName;
 s.onerror=function(){cleanup();cb(null);};
 document.head.appendChild(s);
 }
+// Colors from G-code / printer data go into style attributes: hex digits only
+function hex6(c){var m=/^#?([0-9a-fA-F]{6})/.exec(String(c||''));return m?m[1]:'FFFFFF';}
 function escHtml(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');}
 function bridgeGET(path,cb){
 if(path.indexOf('/api/bridge/')===0||path.indexOf('/api/gcode/')===0){
@@ -690,11 +693,11 @@ var curLang='en'; // English-only UI
 var I18N={
 en:{
 camera:'Camera',control:'Control',print_job:'Print Job',filament:'Filament',
-tool1:'Tool1',tool2:'Tool2',tool3:'Tool3',tool4:'Tool4',
+tool1:'Tool 1',tool2:'Tool 2',tool3:'Tool 3',tool4:'Tool 4',
 hotend1:'Hotend 1',hotend2:'Hotend 2',hotend3:'Hotend 3',hotend4:'Hotend 4',
-heatbed:'Heatbed',target:'Target',
+heatbed:'Bed',target:'Target',
 light:'Light',on:'On',off:'Off',model_fan:'Model Fan',cavity_fan:'Cavity Fan',speed:'Speed',
-extruder:'Extruder',home:'\u2302 Home',heatbed_label:'Heatbed',
+extruder:'Toolhead (X/Y)',home:'\u2302 Home',heatbed_label:'Bed (Z)',
 feed_status:'Feed Status',left:'Left',right:'Right',
 device:'Device',fluidd_console:'Console',debug_logs:'Debug',
 refresh:'Refresh',export:'Export',
@@ -709,23 +712,23 @@ loaded:'Loaded',empty:'Empty',extruder_n:'Extruder',
 start:'Start',pause:'Pause',resume:'Resume',stop:'Stop',
 idle:'Idle',printing:'Printing',paused:'Paused',complete:'Complete',cancelled:'Cancelled',error:'Error',
 layers:'layers',online:'Online',reconnecting:'Reconnecting...',ws_error:'WS Error',
-st_working:'Working',st_xyz_cal:'XYZ Calibrating',st_bed_cal:'Heated Bed Calibrating',st_flow_cal:'Flow Calibrating',st_vib_cal:'Vibration Compensation Calibrating',st_updating:'Updating',st_spring:'Manual Adjusting Spring Screw',st_auto_load:'Auto Loading',st_unloading:'Unloading',st_manual_load:'Manual Loading',st_dock_cal:'Docking Coordinate Calibrating',st_homing:'Homing Calibration...',st_offline:'Offline',
-st_homing2:'Homing',st_pei_detect:'PEI Sheet Placement Detection...',st_resuming:'Resuming printing...',st_paused:'Paused',st_resuming2:'Resuming print...',st_auto_reload:'Auto-reloading filament...',st_check_tool:'Checking toolheads...',st_auto_load2:'Auto-loading filament...',st_preextrude:'Pre-extruding...',st_auto_unload:'Auto-unloading filament...',st_bed_detect:'Bed detecting...',st_clean_nozzle:'Cleaning Nozzle',st_cool_nozzle:'Cooling Nozzle...',st_cal_toolhead:'Calibrating Toolhead',st_wiping:'Wiping Nozzle...',st_leveling:'Leveling progress...',st_cal_flow:'Calibrating extrusion flow',st_cal_vib:'Calibrating vibration compensation...',st_reset_pos:'Reset to Initial Position',st_sample_height:'Sampling to Calculate Reference Height',st_adjust_wheels:'Adjust Leveling Wheels',st_recheck:'Re-checking reference points...',st_extruder_dock_cal:'Extruder Docking Calibrating...',st_check_park:'Checking Extruder Park...',st_check_pick:'Checking Extruder Pick...',
-bridge_offline:'Bridge Offline',bridge_offline_msg:'Bridge server is not running. Please restart it or use Fluidd mode.',
-restart_bridge:'Restart Bridge',open_fluidd:'Open Fluidd',restart_failed:'Restart failed. Bridge process may have crashed.',restart_manual:'Bridge process appears to have crashed and cannot be restarted from WebUI.\n\nPlease run the following command in PowerShell:\nwscript "$env:APPDATA\\BambuStudio-Bridge\\start-hidden.vbs"\n\nOr restart BambuStudio.',
+st_working:'Working',st_xyz_cal:'Calibrating XYZ...',st_bed_cal:'Calibrating bed...',st_flow_cal:'Calibrating flow...',st_vib_cal:'Calibrating vibration compensation...',st_updating:'Updating...',st_spring:'Adjusting bed screws...',st_auto_load:'Loading filament...',st_unloading:'Unloading filament...',st_manual_load:'Loading filament (manual)...',st_dock_cal:'Calibrating dock positions...',st_homing:'Homing...',st_offline:'Offline',
+st_homing2:'Homing',st_pei_detect:'Checking build plate placement...',st_resuming:'Resuming print...',st_paused:'Paused',st_resuming2:'Resuming print...',st_auto_reload:'Auto-reloading filament...',st_check_tool:'Checking toolheads...',st_auto_load2:'Auto-loading filament...',st_preextrude:'Pre-extruding...',st_auto_unload:'Auto-unloading filament...',st_bed_detect:'Detecting bed...',st_clean_nozzle:'Cleaning nozzle...',st_cool_nozzle:'Cooling nozzle...',st_cal_toolhead:'Calibrating toolhead...',st_wiping:'Wiping nozzle...',st_leveling:'Leveling bed...',st_cal_flow:'Calibrating extrusion flow...',st_cal_vib:'Calibrating vibration compensation...',st_reset_pos:'Returning to start position...',st_sample_height:'Measuring reference height...',st_adjust_wheels:'Adjust the leveling wheels',st_recheck:'Re-checking reference points...',st_extruder_dock_cal:'Calibrating toolhead docking...',st_check_park:'Checking toolhead parking...',st_check_pick:'Checking toolhead pickup...',
+bridge_offline:'Bridge Offline',bridge_offline_msg:'The Bridge isn\'t responding. Restart it, or open Fluidd to control the printer directly.',
+restart_bridge:'Restart Bridge',open_fluidd:'Open Fluidd',restart_failed:'Couldn\'t restart the Bridge. It may have crashed.',restart_manual:'The Bridge seems to have stopped and can\'t be restarted from here.\n\nRestart BambuStudio, or start the Bridge again: on Windows run install.bat again; on Linux run: systemctl --user restart bambustudio-bridge',
 file_name:'File',progress:'Progress',elapsed:'Elapsed',remaining:'Remaining',
 calibrating:'Calibrating...',printer_busy:'Printer is busy',
 no_pending:'No pending print',print_started:'Print started',print_failed:'Print failed',
 ws_not_connected:'WebSocket not connected. Please wait and try again.',
-gcode_filament:'G-code',machine_filament:'Machine',filament_used:'used',filament_match:'Matched',filament_mismatch:'Type mismatch!',filament_none:'No filament',physical_slot:'Slot',
+gcode_filament:'G-code',machine_filament:'Machine',filament_used:'used',filament_match:'Matched',filament_mismatch:'Type mismatch',filament_none:'No filament',physical_slot:'Toolhead',
 gcode_info:'G-code Info',estimated_time:'Est. Time',estimated_weight:'Est. Weight',filament_mapping:'Filament Mapping',click_to_change:'Click to change',
 about:'About',about_desc:'Description',about_desc_text:'This compatibility pack enables BambuStudio to control Snapmaker U1 printers with a native-level experience, including print confirmation, filament mapping, camera monitoring, device control, Spoolman filament tracking, and G-code Convert (BambuStudio→OrcaSlicer).',
-about_usage:'Usage Guide',about_step1:'Install the compat pack (run install.bat as admin), then restart BambuStudio and add Snapmaker U1 printer',about_step2:'Slice your model, click Print → select Print in the dialog → Bridge shows a confirmation dialog',about_step3:'In the confirmation dialog: review G-code info, adjust filament mapping (auto-matched by type, click dropdown to change), set print options',about_step4:'Start print → monitor progress and camera on the Device tab',about_step5:'Use Control panel for real-time adjustments: extruder/bed temp, fan speed, LED, print speed (5 presets)',about_step6:'Spools: connect Spoolman and assign a spool to each toolhead — filament used is recorded automatically when a print ends',about_step7:'G-code Convert: convert BambuStudio G-code to OrcaSlicer-compatible format for direct printing on U1 device panel',
-about_tips:'Tips',about_tip1:'Filament colors in the dialog are labels from the slicer, not actual colors. Matching is based on filament type (PLA, PETG, TPU, etc.) only.',about_tip2:'Multiple G-code slots can map to the same physical extruder (e.g. 4-color PLA printed with 1 spool).',about_tip3:'If the camera doesn\'t update, try toggling it off and on again.',about_tip4:'BambuStudio updates may overwrite configs — just re-run install.bat to restore.',about_tip5:'Bridge auto-detects printers via mDNS. If detection fails, open http://127.0.0.1:13628 to configure manually.',
+about_usage:'Usage Guide',about_step1:'Install the pack (install.bat on Windows, install.sh on Linux), restart BambuStudio and add the Snapmaker U1 printer',about_step2:'Slice, then click Print and choose Print in BambuStudio\'s dialog. The Confirm Print dialog opens here',about_step3:'In Confirm Print, check which toolhead each filament goes to (matched automatically; click to change) and set the print options',about_step4:'Start the print and follow progress and the camera on the Device tab',about_step5:'Use the Control card for temperatures, fans, light and print speed while printing',about_step6:'Spools: connect Spoolman and assign a spool to each toolhead — filament used is recorded automatically when a print ends',about_step7:'Convert: make a BambuStudio G-code file startable from the U1\'s touchscreen (not needed when printing from BambuStudio)',
+about_tips:'Tips',about_tip1:'Auto-match picks a toolhead with the same filament type (PLA, PETG, TPU…) and the closest color. Colors come from the slicer and the printer, so check them before printing.',about_tip2:'Several filaments can go to the same toolhead (e.g. a 4-color PLA model printed with one spool).',about_tip3:'If the camera doesn\'t update, try toggling it off and on again.',about_tip4:'A BambuStudio update can remove the U1 profiles. Run install.bat / install.sh again to restore them.',about_tip5:'The Bridge finds the printer on your network automatically. If it can\'t, set the address with the gear icon at the top.',
 about_github:'View on GitHub',
 about_repo_url:'Repository URL:',
 
-about_author:'Author',about_ai:'Development Assistant',about_ai_text:'This project was developed with the assistance of ByteDance\'s Solo, using Zhipu AI\'s GLM-5.1 & 5.2.',
+about_author:'Authors',about_ai:'Development Assistant',about_ai_text:'This project was developed with the assistance of ByteDance\'s Solo, using Zhipu AI\'s GLM-5.1 & 5.2.',
 about_license:'Open Source License',about_license_text:'This project is licensed under AGPL-3.0. It references or incorporates code from the following open-source projects:',
 gcode_convert:'Convert'
 }
@@ -1054,12 +1057,11 @@ for(var r=0;r<mapRowIdx.length;r++){
 var i=mapRowIdx[r];
 if(gFilTypes[i]){
 var gCore=extractFilType(gFilTypes[i]);
-var gHex=gFilColors[i]||'#FFFFFF';
-if(gHex.charAt(0)!=='#')gHex='#'+gHex.substring(0,6);
+var gHex='#'+hex6(gFilColors[i]);
 var candidates=[];
 for(var j=0;j<4;j++){
 if(mFilTypes[j]&&extractFilType(mFilTypes[j])===gCore){
-var mHex='#'+(mFilColors[j]||'FFFFFFFF').substring(0,6);
+var mHex='#'+hex6(mFilColors[j]);
 candidates.push({idx:j,dist:colorDist(gHex,mHex),assigned:j in assigned});
 }
 }
@@ -1092,8 +1094,7 @@ var gType=gFilTypes[i]||'';
 var gColor=gFilColors[i]||'#FFFFFF';
 var used=gFilUsed[i]&&gFilUsed[i]>0;
 var gWeight=gFilWeight&&gFilWeight[i]?gFilWeight[i]:0;
-var gHex=gColor;
-if(gHex){if(gHex.charAt(0)==='#')gHex=gHex.substring(0,7);else gHex='#'+gHex.substring(0,6);}
+var gHex='#'+hex6(gColor);
 var pIdx=filamentMap[i];
 var pType=mFilTypes[pIdx]||'';
 var match=gType&&pType&&extractFilType(gType)===extractFilType(pType);
@@ -1109,14 +1110,14 @@ html+='</div>';
 html+='<span class="modal-map-arrow">&#8594;</span>';
 html+='<div class="map-dropdown" id="dd'+i+'">';
 html+='<div class="map-dropdown-current" onclick="toggleDropdown('+i+')">';
-html+='<div class="dd-dot" style="background:#'+(mFilColors[pIdx]||'FFFFFFFF').substring(0,6)+'"></div>';
+html+='<div class="dd-dot" style="background:#'+hex6(mFilColors[pIdx])+'"></div>';
 html+='<span class="dd-type">'+t('physical_slot')+' '+(pIdx+1)+': '+escHtml(mFilTypes[pIdx]||'')+(mFilSub[pIdx]?' ('+escHtml(mFilSub[pIdx])+')':'')+'</span>';
 html+='<span class="dd-arrow">&#9660;</span>';
 html+='</div>';
 html+='<div class="map-dropdown-list" id="ddList'+i+'">';
 for(var j=0;j<4;j++){
 var mT=mFilTypes[j]||'';
-var mC=(mFilColors[j]||'FFFFFFFF').substring(0,6);
+var mC=hex6(mFilColors[j]);
 var mS=mFilSub[j]||'';
 var mE=mFilExist[j];
 var isMatch=gType&&mT&&extractFilType(gType)===extractFilType(mT);
@@ -1317,7 +1318,7 @@ if(tmp){var tl=spoolTempLine(val,idx);tmp.textContent=tl;tmp.style.display=tl?''
 var dd=document.getElementById('dd'+idx);
 if(!dd)return;
 var cur=dd.querySelector('.map-dropdown-current');
-var mC=(printTaskData.filament_color_rgba[val]||'FFFFFFFF').substring(0,6);
+var mC=hex6(printTaskData.filament_color_rgba[val]);
 var mT=printTaskData.filament_type[val]||'';
 var mS=printTaskData.filament_sub_type?printTaskData.filament_sub_type[val]:'';
 cur.querySelector('.dd-dot').style.background='#'+mC;
@@ -1588,8 +1589,8 @@ $('fil'+i+'det').textContent=detText;
 $('fil'+i+'state').textContent=stateText;
 if(filColors[i]){
 var c=filColors[i];
-var hex=c.length>=6?'#'+c.substring(0,6):'';
-if(hex)$('fil'+i).querySelector('.fil-num').style.background=hex;
+var hex=/^#?[0-9a-fA-F]{6}/.test(c)?'#'+hex6(c):'';
+if(hex){var fn=$('fil'+i).querySelector('.fil-num'),rgb=hexToRgb(hex);fn.style.background=hex;fn.style.color=(0.299*rgb[0]+0.587*rgb[1]+0.114*rgb[2])>160?'#333':'#fff';}
 }else if(feed&&feed.filament_detected){
 var colors=['#ff5722','#333','#8d6e63','#607d8b'];
 try{$('fil'+i).querySelector('.fil-num').style.background=colors[i];}catch(e){}
@@ -1779,7 +1780,8 @@ function applyPrinterConfig(){
         $('devIp').textContent=host+':'+port;
       }
       if(needsRestart){
-        alert('Remote access: bind='+newBind+'\n\nRestart the BambuStudio Bridge to apply the listening change.');
+        var what=newBind==='127.0.0.1'?'Remote access is now off':newBind==='tailnet'?'Remote access is now on for your tailnet':'Remote access is now on for your whole network';
+        if(confirm(what+'. The Bridge needs to restart to apply this.\n\nRestart it now?')){restartBridge();return;}
         location.reload();
       }else{
         location.reload();

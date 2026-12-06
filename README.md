@@ -268,7 +268,7 @@ Remote BambuStudio ──> Remote Bridge A ──Tailscale tunnel(encrypted)─�
    `tailscale serve --bg http://127.0.0.1:13628`
    — the tailscaled service proxies traffic on the local loopback and auto-issues an HTTPS certificate, so Windows Firewall does not need to allow node.exe (traps.md #154)
 3. Install this compatibility pack v5.46.0+ on the external device (purely local install, no mode selection)
-4. On the external device, open the WebUI (http://127.0.0.1:13628 gear settings) → Connection → select **Remote Bridge** → enter the home serve address (e.g. `https://vitasguo-pc.tailxxxx.ts.net`, port 443 need not be written) → click **Test** and it shows reachable → save
+4. On the external device, open the WebUI (http://127.0.0.1:13628 gear settings) → Connection → select **Remote Bridge** → enter the home serve address (e.g. `https://home-pc.tailxxxx.ts.net`, port 443 need not be written) → click **Test** and it shows reachable → save
 5. Slice → Print: the upload returns immediately, the filament mapping confirm dialog pops up on the remote machine (identical to being at home), and printing starts after confirmation
 
 **How it works**:
@@ -385,6 +385,9 @@ The Bridge's endpoints can start prints and change settings, and many are plain 
 - Requests from another site (`Sec-Fetch-Site: cross-site` or a foreign `Origin`) are rejected, for HTTP and the WebSocket.
 - The `Host` header must be an IP address, `localhost`, a `*.ts.net` / `*.local` / `*.lan` name, or this computer's hostname — this blocks DNS-rebinding attacks. If you reach the Bridge through another name (e.g. a reverse proxy), add it to `"allowedHosts": ["bridge.example.com"]` in `bridge_config.json`. `["*"]` disables both checks.
 - Values sent to the printer as G-code (extruder map, print options, filenames) are validated.
+- With remote access on, other devices can print and use the Device tab, but changing the connection or remote-access mode, restarting the Bridge, opening links or folders on this computer, and installing updates only work on the computer the Bridge runs on (a changed printer address would otherwise receive the saved API key).
+- JSONP callback names, the printer address and the remote Bridge URL are validated; the Convert tab only serves `.gcode` files from BambuStudio's folders; `bridge_config.json` (which holds the API key) is readable only by you on Linux.
+- The Windows installer only runs a downloaded Node.js installer if it is validly signed by the OpenJS Foundation.
 - The debug log export redacts the Moonraker API key.
 
 ---
@@ -420,7 +423,7 @@ A: This was fixed in v5.18.1; the install script no longer deletes user-defined 
 
 ## Version History
 
-- **v5.54.0** (2026-12-06) - **Check for updates / Update now** in About: the Bridge finds new releases, downloads and verifies the ZIP, and installs it (Windows: after you close BambuStudio; Linux: in place, with rollback) (traps.md #169). Fixes: the Linux launcher no longer treats `NODE_PATH` (Node's module-folder variable) as the node program, which stopped the Bridge from starting where it's set; console installs no longer crash at "Press Enter to exit"
+- **v5.54.0** (2026-12-06) - **Check for updates / Update now** in About: the Bridge finds new releases, downloads and verifies the ZIP, and installs it (Windows: after you close BambuStudio; Linux: in place, with rollback) (traps.md #169). Fixes: the Linux launcher no longer treats `NODE_PATH` (Node's module-folder variable) as the node program, which stopped the Bridge from starting where it's set; console installs no longer crash at "Press Enter to exit". Security fixes from a review (traps.md #170): the printer API key could be sent to another host through the WebUI proxy or a remote settings change; settings, restart and opening links are now limited to this computer; JSONP callbacks, printer addresses and G-code colors are validated. UI: Debug tab layout, speed buttons overlapping the toolhead panel, clearer printer status wording
 - **v5.53.0** (2026-12-06) - Filament mapping fixes: the Confirm Print dialog lists only the filaments the G-code really prints with (from the Bridge's own scan, not Moonraker's metadata, which can still be unparsed right after an upload), keeps your toolhead picks if it redraws, and the Bridge now waits for the printer's real reply and reads the map back before starting, so a rejected or ignored map stops the print with an error instead of printing on the wrong toolhead (traps.md #168). New: **Use Spoolman temperatures** prints with the nozzle/bed temperatures of the mapped spools
 - **v5.52.1** (2026-12-03) - Faster Start Print: filament mapping is sent to the printer in one command batch instead of one connection per toolhead (traps.md #167)
 - **v5.52.0** (2026-12-03) - Start Print progress in the Confirm Print dialog: instead of "Calibrating...", it shows each step (build plate re-target with download/upload MB, filament mapping, print options, starting) with a progress bar and step strip; errors appear inline (traps.md #166)

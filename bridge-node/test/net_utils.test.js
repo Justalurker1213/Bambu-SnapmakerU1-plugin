@@ -92,7 +92,7 @@ describe("isLocalRequest — reverse-proxy awareness (tailscale serve)", () => {
   });
 
   it("IPv4-mapped loopback with X-Forwarded-For is remote", () => {
-    assert.equal(isLocalRequest(mockReq("::ffff:127.0.0.1", { "x-forwarded-for": "100.96.74.91" })), false);
+    assert.equal(isLocalRequest(mockReq("::ffff:127.0.0.1", { "x-forwarded-for": "100.101.102.103" })), false);
   });
 
   it("multi-hop X-Forwarded-For chain still counts as remote", () => {
@@ -100,7 +100,7 @@ describe("isLocalRequest — reverse-proxy awareness (tailscale serve)", () => {
   });
 
   it("tailnet address without headers is remote", () => {
-    assert.equal(isLocalRequest(mockReq("100.96.74.91")), false);
+    assert.equal(isLocalRequest(mockReq("100.101.102.103")), false);
   });
 
   it("LAN address without headers is remote", () => {

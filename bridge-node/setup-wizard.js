@@ -105,7 +105,8 @@ function loadConfig() {
 
 function saveConfig(cfg) {
   fs.mkdirSync(CONFIG_DIR, { recursive: true });
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), "utf-8");
+  fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2), { encoding: "utf-8", mode: 0o600 });
+  try { fs.chmodSync(CONFIG_FILE, 0o600); } catch (_) {}
 }
 
 // ─── Step: printer connection ───

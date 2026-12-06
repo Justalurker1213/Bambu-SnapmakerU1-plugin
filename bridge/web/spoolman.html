@@ -66,7 +66,7 @@ body.embedded .topbar{display:none}
 
   <section class="card">
     <div class="card-head"><h2>Spool on each toolhead</h2><button class="secondary shrink" id="matchBtn">Match from printer</button></div>
-    <div class="sub" style="margin:-4px 0 8px">When the loaded filament changes, the spool with the same material and closest colour is picked. Choose a spool by hand to override.</div>
+    <div class="sub" style="margin:-4px 0 8px">When the loaded filament changes, the spool with the same material and closest color is picked. Choose a spool by hand to override.</div>
     <div id="tools"></div>
     <div class="msg" id="toolMsg"></div>
   </section>
@@ -130,7 +130,7 @@ function renderTools() {
     });
     if (assigned[t] && !found) opts += '<option value="' + esc(assigned[t]) + '" selected>#' + esc(assigned[t]) + " (not in list — archived?)</option>";
     var spool = spools.filter(function (s) { return String(s.id) === String(assigned[t]); })[0];
-    var sw = spool && spool.color ? '<span class="swatch" style="background:' + esc(spool.color) + '"></span>' : "";
+    var sw = spool && /^#[0-9a-fA-F]{6}$/.test(spool.color || "") ? '<span class="swatch" style="background:' + spool.color + '"></span>' : "";
     var l = loaded[t];
     var aa = (state && state.autoAssigned) ? state.autoAssigned[t] : null;
     var badge = "";

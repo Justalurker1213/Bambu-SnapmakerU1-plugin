@@ -123,7 +123,45 @@ function parseExtruderMapTable(raw) {
   });
 }
 
+/**
+ * JSONP callback names come from the query string and are written in front of
+ * the JSON (`cb(...)`), so anything but a plain identifier would be script
+ * injection. The WebUI only uses names like `_jscb12` / `__spool_cb3`.
+ */
+function isSafeJsonpCallback(cb) {
+  return typeof cb === "string" && /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/.test(cb);
+}
+
+/** Printer address: hostname, IPv4 or IPv6 (optionally in brackets). No spaces, quotes or markup. */
+function isValidPrinterHost(host) {
+  if (typeof host !== "string" || !host || host.length > 253) return false;
+  if (net.isIP(host.replace(/^\[|\]$/g, ""))) return true;
+  return /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*$/.test(host);
+}
+
+/**
+ * Remote Bridge URL: http(s) with a host, and nothing but an optional path.
+ * Returns the normalized URL (no trailing slash) or null.
+ */
+function normalizeUpstreamUrl(raw) {
+  const s = String(raw || "").trim().replace(/\/+$/, "");
+  if (!/^https?:\/\//i.test(s)) return null;
+  let u;
+  try { u = new URL(s); } catch (_) { return null; }
+  if (!u.hostname || u.username || u.password || u.search || u.hash) return null;
+  return `${u.protocol}//${u.host}${u.pathname.replace(/\/+$/, "")}`;
+}
+
+/** Escape text for HTML element content and quoted attributes. */
+function escapeHtml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
 module.exports = {
+  isSafeJsonpCallback,
+  isValidPrinterHost,
+  normalizeUpstreamUrl,
+  escapeHtml,
   hostOnly,
   isAllowedHost,
   isCrossSiteRequest,

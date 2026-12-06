@@ -35,7 +35,9 @@ function getGcodePath(gcodeName) {
   // First check the converter's own G-code dir
   const filePath = path.join(GCODE_DIR, gcodeName);
   if (fs.existsSync(filePath)) return filePath;
-  // Then search BambuStudio output dirs
+  // Then search BambuStudio output dirs — G-code only: those folders also hold
+  // presets, logs and account files the Convert tab has no business serving.
+  if (!/\.gcode$/i.test(gcodeName)) return null;
   const bambuDirs = process.platform === "win32"
     ? [path.join(process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming"), "BambuStudio")]
     : [
